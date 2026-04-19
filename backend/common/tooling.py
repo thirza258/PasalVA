@@ -32,13 +32,13 @@ def tool_search_peraturan(type: Optional[str] = None, year: Optional[int] = None
         return f"Error executing tool: {str(e)}"
 
 @tool
-def tool_search_hukum_detail() -> str:
+def tool_search_hukum_detail(frbr_uri: str) -> str:
     """
-    Retrieves the specific detailed metadata and content of a specific law (UU 13 Tahun 2003).
-    Use this when the user specifically asks for the details of the law.
+    Retrieves the specific detailed metadata and content of a specific law from its FRBR URI.
+    Use this when you need more detailed information about a specific law, such as its full text, metadata, or related articles.
     """
     try:
-        result = pasal_service_instance.search_hukum_detail()
+        result = pasal_service_instance.search_hukum_detail(frbr_uri=frbr_uri)
         return json.dumps(result)
     except Exception as e:
         return f"Error executing tool: {str(e)}"

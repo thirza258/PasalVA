@@ -1,5 +1,5 @@
 from functools import lru_cache
-from pydantic.v1 import BaseSettings
+from pydantic import BaseSettings
 import os
 from dotenv import load_dotenv
 
@@ -16,7 +16,11 @@ class Settings(BaseSettings):
     
     TTS_MODEL: str = "facebook/mms-tts-ind"
     STT_MODEL: str = "openai/whisper-small"
+    DENSE_RAG_COLLECTION: str = os.getenv("DENSE_RAG_COLLECTION", "pasal_dense_rag")
+    SPARSE_RAG_COLLECTION: str = os.getenv("SPARSE_RAG_COLLECTION", "pasal_sparse_rag")
     
+    DENSE_EMBEDDING_MODEL = os.getenv("DENSE_EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    TOP_K: int = int(os.getenv("TOP_K", "5"))
 
     LLM_MODEL: str = "gemma4:31b-cloud"
     LLM_BASE_URL: str = "http://127.0.0.1:11434"

@@ -1,5 +1,7 @@
 import subprocess
 from collections import deque
+from typing import List
+from backend.common.ai_interface import KeywordOutput
 import torch
 from langchain_ollama import ChatOllama
 from backend.common.tooling import tool_search_pasal, tool_search_peraturan, tool_search_hukum_detail
@@ -7,8 +9,10 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain.agents import AgentExecutor, create_tool_calling_agent
 import logging
 from backend.core.config import get_settings
+from backend.common.ai_interface import KeywordOutput
 import json
 import requests
+from langchain.output_parsers import PydanticOutputParser
 
 settings = get_settings()
 logger = logging.getLogger(__name__)\
@@ -72,7 +76,6 @@ class LLMService:
 
     def _initialize_agent(self):
         """Creates the Agent that ties the LLM and the Tools together."""
-        # System prompt instructions
         prompt = ChatPromptTemplate.from_messages([
             ("system", "You are a helpful Indonesian legal assistant. "
                        "You have access to tools that search legal databases. "
@@ -80,7 +83,7 @@ class LLMService:
                        "Always answer in Indonesian based on the results from your tools."),
             MessagesPlaceholder(variable_name="chat_history"),
             ("human", "{input}"),
-            MessagesPlaceholder(variable_name="agent_scratchpad"), # Required for tool reasoning
+            MessagesPlaceholder(variable_name="agent_scratchpad"), 
         ])
 
         agent = create_tool_calling_agent(self.model, self.tools, prompt)
@@ -107,3 +110,54 @@ class LLMService:
         except Exception as e:
             logger.error(f"Failed to generate response: {e}")
             return "Sorry, I could not generate a response at this time."
+        
+    def get_keyword_from_query(self, query: str) -> List[str]:
+        try:
+            parser = PydanticOutputParser(pydantic_object=KeywordOutput)
+            logger.info(f"Extracting keywords from query: {query}")
+
+            prompt = f"""
+                Extract the main keywords from the following legal query in Indonesian.
+
+                Query:
+                {query}
+
+                {parser.get_format_instructions()}
+                """
+
+            response = self.model.generate(prompt)
+            
+            parsed = parser.parse(response.text)
+
+            return parsed.keywords
+
+        except Exception as e:
+            logger.error(f"Failed to extract keywords: {e}")
+            return []
+        
+    def generate_answer(self, query, context, metas) -> str:
+        try:
+            logger.info(f"Generating answer for query: {query} with context: {context}")
+
+            prompt = f"""
+                You are a helpful Indonesian legal assistant. 
+                Based on the following context, answer the question in Indonesian.
+
+                Context:
+                {context}
+
+                Question:
+                {query}
+            """
+
+            response = self.model.generate(prompt)
+
+            return {
+                "response": response.text,
+                "source_documents": metas
+            }
+
+        except Exception as e:
+            logger.error(f"Failed to generate answer: {e}")
+            return "Sorry, I could not generate an answer at this time."
+    

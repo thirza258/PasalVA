@@ -1,11 +1,15 @@
 from pydantic import BaseModel
 
-class ChatRequest(BaseModel):
-    employee_id: int
-    language : str
-    question: str | None = None
-
-# Tambahkan model baru
-class SpeechRequest(BaseModel):
-    text: str
-    language: str
+class SessionChat(BaseModel):
+    session_id: str
+    query: str
+    
+class SessionHistory(BaseModel):
+    history: list
+    
+class ChatResponse(BaseModel):
+    session_id: str
+    query: str
+    response: str
+    source_documents: list
+    

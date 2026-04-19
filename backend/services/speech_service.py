@@ -24,7 +24,7 @@ import re
 
 settings = get_settings()
 
-class LocalMediaService:
+class SpeechService:
     def __init__(self):
         self.logger = logging.getLogger("LocalMediaService")
         self.tts_model_id = settings.TTS_MODEL
@@ -118,7 +118,6 @@ class LocalMediaService:
                 stationary=True
             )
             
-            # Save audio before and after noise reduction
             input_features = self.feature_extractor(
                 reduced_noise_audio, 
                 sampling_rate=self.stt_sampling_rate,
