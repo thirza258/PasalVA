@@ -1,14 +1,15 @@
-from backend.services.pipeline_service import HybridRAGPipeline
+from api.models.models import QueryRequest
+from services.pipeline_service import HybridRAGPipeline
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.responses import StreamingResponse
 import logging, json, random
 from datetime import datetime
 import typing
 from starlette.websockets import WebSocketState
-from backend.services.speech_service import SpeechService
+from services.speech_service import SpeechService
 import asyncio 
-from backend.core.config import get_settings
-from backend.core.database import Database
+from core.config import get_settings
+from core.database import Database
 
 settings = get_settings()
 
@@ -85,3 +86,12 @@ async def ask_question(websocket: WebSocket):
         print(f"Error in WebSocket: {e}")
         if websocket.application_state == WebSocketState.CONNECTED:
             await websocket.send_text(json.dumps({"error": "An error occurred while processing your request."}))
+            
+@router.post("/query")
+def query_endpoint(request: QueryRequest):
+    query = request.query
+    if not query:
+        raise HTTPException(status_code=400, detail="Query is required")
+    
+    response = rag_pipeline.query(query, top_k=settings.TOP_K)
+    return response

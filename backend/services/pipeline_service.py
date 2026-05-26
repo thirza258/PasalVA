@@ -1,6 +1,6 @@
-from backend.services.llm_service import LLMService
-from backend.services.rag_service import DenseRAGService, SparseRAGService
-from backend.core.config import get_settings
+from services.llm_service import LLMService
+from services.rag_service import DenseRAGService, SparseRAGService
+from core.config import get_settings
 from typing import List, Dict, Any
 
 settings = get_settings()

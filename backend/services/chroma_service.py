@@ -1,8 +1,10 @@
 import chromadb
 from chromadb.utils import embedding_functions
-from backend.config import settings
+from core.config import get_settings
 import hashlib
 from typing import List, Optional, Dict
+
+settings = get_settings()
 
 class ChromaService:
     def __init__(self, collection_name: str):

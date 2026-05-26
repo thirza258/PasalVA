@@ -1,7 +1,7 @@
-from backend.core.config import get_settings
+from core.config import get_settings
 import os
 from typing import List, Dict, Any
-from backend.services.chroma_service import ChromaService
+from services.chroma_service import ChromaService
 from openai import OpenAI
 import chromadb
 import ollama
@@ -17,7 +17,6 @@ class DenseRAGService:
     def __init__(self):
         self.base_url = settings.LLM_BASE_URL
         self.ollama_client = ollama.Client(host=self.base_url)
-        self.chroma
         
         self.embedding_model = settings.DENSE_EMBEDDING_MODEL
         self.llm_model = settings.LLM_MODEL

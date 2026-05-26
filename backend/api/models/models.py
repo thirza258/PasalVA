@@ -13,3 +13,6 @@ class ChatResponse(BaseModel):
     response: str
     source_documents: list
     
+class QueryRequest(BaseModel):
+    query: str
+    

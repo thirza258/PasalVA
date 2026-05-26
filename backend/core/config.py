@@ -1,16 +1,16 @@
 from functools import lru_cache
-from pydantic import BaseSettings
+from pydantic_settings import BaseSettings
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
 
 class Settings(BaseSettings):
-    DB_USER: str = os.getenv("DB_USER", "postgres")
-    DB_PASSWORD: str = os.getenv("DB_PASSWORD", "password")
+    DB_USER: str = os.getenv("DB_USER", "pasal_user")
+    DB_PASSWORD: str = os.getenv("DB_PASSWORD", "pasal_password")
     DB_HOST: str = os.getenv("DB_HOST", "localhost")
     DB_PORT: str = os.getenv("DB_PORT", "5432")
-    DB_NAME: str = os.getenv("DB_NAME", "pasalassistant")
+    DB_NAME: str = os.getenv("DB_NAME", "pasal_db")
 
     HF_EMBEDDING_MODEL: str = "Qwen/Qwen3-Embedding-0.6B"
     
@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     DENSE_RAG_COLLECTION: str = os.getenv("DENSE_RAG_COLLECTION", "pasal_dense_rag")
     SPARSE_RAG_COLLECTION: str = os.getenv("SPARSE_RAG_COLLECTION", "pasal_sparse_rag")
     
-    DENSE_EMBEDDING_MODEL = os.getenv("DENSE_EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
+    DENSE_EMBEDDING_MODEL: str = os.getenv("DENSE_EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
     TOP_K: int = int(os.getenv("TOP_K", "5"))
 
     LLM_MODEL: str = "gemma4:31b-cloud"

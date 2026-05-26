@@ -1,10 +1,10 @@
 
-from backend.services.chunk_service import ChunkService
-from backend.services.llm_service import LLMService
-from backend.services.pasal_service import PasalService
-from backend.services.pipeline_service import HybridRAGPipeline
-from backend.services.speech_service import SpeechService
-from backend.services.evaluator_service import EvaluatorService
+from services.chunk_service import ChunkService
+from services.llm_service import LLMService
+from services.pasal_service import PasalService
+from services.pipeline_service import HybridRAGPipeline
+from services.speech_service import SpeechService
+from services.evaluator_service import EvaluatorService
 import chromadb
 
 class AppPipeline:
@@ -35,7 +35,10 @@ class AppPipeline:
             pasal_info = self.pasal_service.get_relevant_pasal_info(query)
             response = self.llm_service.generate_answer(query, pasal_info, [])
             
-        self.speech_service.generate_speech_facebook(response["response"], "output.mp3")
+        return {
+            "answer": response,
+            "source_documents": retrived_docs if decision == "correct" else [pasal_info]
+        }
             
     
     

@@ -1,4 +1,4 @@
-from backend.core.config import get_settings
+from core.config import get_settings
 from sentence_transformers import CrossEncoder
 from typing import List, Dict
 import torch

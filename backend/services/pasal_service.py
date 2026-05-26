@@ -1,5 +1,5 @@
 import requests
-from backend.core.config import get_settings
+from core.config import get_settings
 from typing import List, Optional, Dict, Any
 
 settings = get_settings()
@@ -19,7 +19,6 @@ class PasalService:
         api_key: Optional[str] = None,
         timeout: int = 10
     ) -> Dict[str, Any]:
-        # Resolve API key
         api_key = self.api_key
         if not api_key:
             raise ValueError("PASAL_API_KEY is not set")

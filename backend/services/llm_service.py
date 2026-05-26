@@ -1,163 +1,224 @@
 import subprocess
+import logging
+
 from collections import deque
 from typing import List
-from backend.common.ai_interface import KeywordOutput
+
 import torch
+
 from langchain_ollama import ChatOllama
-from backend.common.tooling import tool_search_pasal, tool_search_peraturan, tool_search_hukum_detail
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain.agents import AgentExecutor, create_tool_calling_agent
-import logging
-from backend.core.config import get_settings
-from backend.common.ai_interface import KeywordOutput
-import json
-import requests
-from langchain.output_parsers import PydanticOutputParser
+from langchain_core.output_parsers import PydanticOutputParser
+
+from core.config import get_settings
+from common.ai_interface import KeywordOutput
+
+from common.tooling import (
+    tool_search_pasal,
+    tool_search_peraturan,
+    tool_search_hukum_detail,
+)
 
 settings = get_settings()
-logger = logging.getLogger(__name__)\
+
+logger = logging.getLogger(__name__)
+
 
 class LLMService:
     def __init__(self, max_history_size=3):
-        self.template_version = "1.0.4"
-        self.model_name = getattr(settings, "LLM_MODEL", "gemma4:31b-cloud")
-        self.base_url = getattr(settings, "LLM_BASE_URL", "http://127.0.0.1:11434")
+        self.template_version = "3.0.0"
+
+        self.model_name = getattr(
+            settings,
+            "LLM_MODEL",
+            "gemma4:31b-cloud"
+        )
+
+        self.base_url = getattr(
+            settings,
+            "LLM_BASE_URL",
+            "http://127.0.0.1:11434"
+        )
 
         self.chat_history = deque(maxlen=max_history_size)
-        
-        self.tools = [tool_search_pasal, tool_search_peraturan, tool_search_hukum_detail]
-        
+
         self.model = self._initialize_model()
-        self.agent_executor = self._initialize_agent()
 
     def _is_model_available(self) -> bool:
         try:
-            result = subprocess.run(["ollama", "list"], capture_output=True, text=True, check=True)
-            return self.model_name.lower() in result.stdout.lower()
+            result = subprocess.run(
+                ["ollama", "list"],
+                capture_output=True,
+                text=True,
+                check=True
+            )
+
+            return (
+                self.model_name.lower()
+                in result.stdout.lower()
+            )
+
         except Exception as e:
-            logger.error(f"Failed to check Ollama models: {e}")
+            logger.error(f"Failed checking model: {e}")
             return False
 
     def _download_model_if_needed(self):
         if self._is_model_available():
-            logger.info(f"Model '{self.model_name}' already exists locally")
+            logger.info(
+                f"Model '{self.model_name}' already exists"
+            )
             return
-        logger.warning(f"Model '{self.model_name}' not found locally. Downloading...")
-        try:
-            subprocess.run(["ollama", "pull", self.model_name], check=True)
-            logger.info(f"Successfully downloaded model '{self.model_name}'")
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Failed to download model: {e}")
-            raise RuntimeError(f"Unable to download Ollama model: {self.model_name}")
+
+        logger.warning(
+            f"Downloading model '{self.model_name}'"
+        )
+
+        subprocess.run(
+            ["ollama", "pull", self.model_name],
+            check=True
+        )
 
     def _initialize_model(self):
-        """Initialize Ollama LLM model using ChatOllama (required for tools)."""
         self._download_model_if_needed()
 
         cuda_available = torch.cuda.is_available()
+
         logger.info(f"CUDA available: {cuda_available}")
 
-        common_kwargs = {
-            "model": self.model_name,
-            "base_url": self.base_url,
-            "temperature": 0.2,
-            "num_ctx": 4096,
-        }
-
         if cuda_available:
-            logger.info("Using CUDA mode")
             torch.backends.cudnn.benchmark = True
             torch.backends.cuda.matmul.allow_tf32 = True
-            
-            return ChatOllama(**common_kwargs) 
 
-        logger.warning("CUDA not available. Using CPU mode.")
-        return ChatOllama(**common_kwargs)
+        return ChatOllama(
+            model=self.model_name,
+            base_url=self.base_url,
+            temperature=0.2,
+            num_ctx=4096,
+        )
 
-    def _initialize_agent(self):
-        """Creates the Agent that ties the LLM and the Tools together."""
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", "You are a helpful Indonesian legal assistant. "
-                       "You have access to tools that search legal databases. "
-                       "If you don't know the answer, use the provided tools to search for the legal articles or regulations. "
-                       "Always answer in Indonesian based on the results from your tools."),
-            MessagesPlaceholder(variable_name="chat_history"),
-            ("human", "{input}"),
-            MessagesPlaceholder(variable_name="agent_scratchpad"), 
-        ])
+    def get_keyword_from_query(
+        self,
+        query: str
+    ) -> List[str]:
 
-        agent = create_tool_calling_agent(self.model, self.tools, prompt)
-        
-        return AgentExecutor(agent=agent, tools=self.tools, verbose=True)
-
-    def generate_response(self, query: str) -> str:
-        """Generate a response from the LLM Agent."""
         try:
-            logger.info(f"Generating response for query: {query}")
-
-            response = self.agent_executor.invoke({
-                "input": query,
-                "chat_history": list(self.chat_history)
-            })
-
-            final_answer = response["output"]
-
-            self.chat_history.append(("human", query))
-            self.chat_history.append(("ai", final_answer))
-
-            return final_answer
-
-        except Exception as e:
-            logger.error(f"Failed to generate response: {e}")
-            return "Sorry, I could not generate a response at this time."
-        
-    def get_keyword_from_query(self, query: str) -> List[str]:
-        try:
-            parser = PydanticOutputParser(pydantic_object=KeywordOutput)
-            logger.info(f"Extracting keywords from query: {query}")
+            parser = PydanticOutputParser(
+                pydantic_object=KeywordOutput
+            )
 
             prompt = f"""
-                Extract the main keywords from the following legal query in Indonesian.
+Extract the main legal keywords from this Indonesian query.
 
-                Query:
-                {query}
+Query:
+{query}
 
-                {parser.get_format_instructions()}
-                """
+{parser.get_format_instructions()}
+"""
 
-            response = self.model.generate(prompt)
-            
-            parsed = parser.parse(response.text)
+            response = self.model.invoke(prompt)
+
+            parsed = parser.parse(response.content)
 
             return parsed.keywords
 
         except Exception as e:
-            logger.error(f"Failed to extract keywords: {e}")
+            logger.error(f"Keyword extraction failed: {e}")
+
             return []
-        
-    def generate_answer(self, query, context, metas) -> str:
+
+    def retrieve_context(
+        self,
+        query: str
+    ):
+
         try:
-            logger.info(f"Generating answer for query: {query} with context: {context}")
+            keywords = self.get_keyword_from_query(query)
+
+            contexts = []
+
+            for keyword in keywords:
+
+                try:
+                    pasal = tool_search_pasal.invoke(keyword)
+                    contexts.append(str(pasal))
+                except Exception as e:
+                    logger.warning(
+                        f"Pasal search failed: {e}"
+                    )
+
+                try:
+                    peraturan = tool_search_peraturan.invoke(
+                        keyword
+                    )
+
+                    contexts.append(str(peraturan))
+
+                except Exception as e:
+                    logger.warning(
+                        f"Peraturan search failed: {e}"
+                    )
+
+                try:
+                    detail = tool_search_hukum_detail.invoke(
+                        keyword
+                    )
+
+                    contexts.append(str(detail))
+
+                except Exception as e:
+                    logger.warning(
+                        f"Detail search failed: {e}"
+                    )
+
+            return "\n\n".join(contexts)
+
+        except Exception as e:
+            logger.error(f"Context retrieval failed: {e}")
+
+            return ""
+
+    def generate_answer(
+        self,
+        query: str
+    ):
+
+        try:
+            context = self.retrieve_context(query)
 
             prompt = f"""
-                You are a helpful Indonesian legal assistant. 
-                Based on the following context, answer the question in Indonesian.
+You are an Indonesian legal assistant.
 
-                Context:
-                {context}
+Answer the user's question using the provided legal context.
 
-                Question:
-                {query}
-            """
+If the context is insufficient,
+say the information is unavailable.
 
-            response = self.model.generate(prompt)
+Context:
+{context}
+
+Question:
+{query}
+"""
+
+            response = self.model.invoke(prompt)
+
+            answer = response.content
+
+            self.chat_history.append({
+                "query": query,
+                "answer": answer
+            })
 
             return {
-                "response": response.text,
-                "source_documents": metas
+                "response": answer,
+                "context": context
             }
 
         except Exception as e:
-            logger.error(f"Failed to generate answer: {e}")
-            return "Sorry, I could not generate an answer at this time."
-    
+            logger.error(f"Answer generation failed: {e}")
+
+            return {
+                "response": (
+                    "Maaf, gagal menghasilkan jawaban."
+                ),
+                "context": ""
+            }

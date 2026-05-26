@@ -3,24 +3,20 @@ import logging
 import typing
 
 import torch
-from transformers import (
-    SpeechT5Processor, SpeechT5ForTextToSpeech, SpeechT5HifiGan, 
-    AutoProcessor,  AutoModel, VitsModel, AutoTokenizer,
+from transformers import ( VitsModel, AutoTokenizer,
     WhisperProcessor, WhisperForConditionalGeneration, WhisperFeatureExtractor
 )
 import numpy as np
 import scipy.io.wavfile
 import torchaudio 
 import asyncio
-from  backend.core.config import get_settings
+from  core.config import get_settings
 from datetime import datetime
 import noisereduce as nr
 import matplotlib.pyplot as plt
-import requests
 import os
-import librosa
-import librosa.display
 import re
+import soundfile as sf
 
 settings = get_settings()
 
@@ -36,13 +32,17 @@ class SpeechService:
         self.tts_tokenizer = AutoTokenizer.from_pretrained(self.tts_model_id)
         
         self.tts_sampling_rate = self.tts_model.config.sampling_rate
+        self.stt_sampling_rate = 16000
         
-        self.processor = WhisperProcessor.from_pretrained(self.stt_model_id)
+        self.stt_processor = WhisperProcessor.from_pretrained(self.stt_model_id)
         self.stt_model = WhisperForConditionalGeneration.from_pretrained(
             self.stt_model_id,
             torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
         ).to(self.device)
-        self.stt_model.config.forced_decoder_ids = None
+        self.stt_model.generation_config.suppress_tokens = []
+        self.stt_model.generation_config.begin_suppress_tokens = []
+        self.stt_model.generation_config.forced_decoder_ids = None
+        self.feature_extractor = WhisperFeatureExtractor.from_pretrained(self.stt_model_id)
         
     
     async def generate_speech_facebook(self, text: str) -> typing.AsyncIterator[bytes]:
@@ -88,54 +88,176 @@ class SpeechService:
             self.logger.error(f"[TTS] CRITICAL ERROR during speech generation for text '{text[:50]}...': {e}", exc_info=True)
             
     async def transcribe_speech(self, audio_stream: typing.AsyncIterator[bytes]) -> str:
-        """Transcribes speech using local Whisper model from raw PCM audio."""
+        """Transcribes speech using local Whisper model from an audio file stream."""
         try:
-            BROWSER_SAMPLING_RATE = 48000
-
             audio_bytes = b"".join([chunk async for chunk in audio_stream])
             if not audio_bytes:
                 self.logger.info("Received empty audio stream.")
                 return ""
 
-            raw_waveform_np = np.frombuffer(audio_bytes, dtype=np.float32)
+            # ✅ Use soundfile to decode WAV/MP3/etc. properly — handles headers automatically
+            audio_buffer = io.BytesIO(audio_bytes)
+            raw_waveform_np, file_sample_rate = sf.read(audio_buffer, dtype="float32", always_2d=False)
+
+            # If stereo, mix down to mono
+            if raw_waveform_np.ndim == 2:
+                raw_waveform_np = raw_waveform_np.mean(axis=1)
 
             raw_waveform_tensor = torch.from_numpy(raw_waveform_np).float().unsqueeze(0)
 
-            if BROWSER_SAMPLING_RATE != self.stt_sampling_rate:
+            # Resample only if needed
+            if file_sample_rate != self.stt_sampling_rate:
                 resampler = torchaudio.transforms.Resample(
-                    orig_freq=BROWSER_SAMPLING_RATE, new_freq=self.stt_sampling_rate
+                    orig_freq=file_sample_rate, new_freq=self.stt_sampling_rate
                 )
                 resampled_waveform_tensor = resampler(raw_waveform_tensor)
             else:
                 resampled_waveform_tensor = raw_waveform_tensor
-            
+
             resampled_waveform_np = resampled_waveform_tensor.squeeze().numpy()
-            
+
             reduced_noise_audio = nr.reduce_noise(
                 y=resampled_waveform_np,
-                sr=self.stt_sampling_rate,  
+                sr=self.stt_sampling_rate,
                 prop_decrease=0.5,
                 stationary=True
             )
-            
+
             input_features = self.feature_extractor(
-                reduced_noise_audio, 
+                reduced_noise_audio,
                 sampling_rate=self.stt_sampling_rate,
                 return_tensors="pt"
             ).input_features.to(self.device)
 
             input_features = input_features.to(self.stt_model.dtype)
-            
-            forced_decoder_ids = self.stt_processor.get_decoder_prompt_ids(language="id", task="transcribe")
 
             with torch.no_grad():
-                predicted_ids = self.stt_model.generate(input_features, forced_decoder_ids=forced_decoder_ids)
-            
+                predicted_ids = self.stt_model.generate(
+                    input_features,
+                    attention_mask=torch.ones(input_features.shape[:2], dtype=torch.long, device=self.device),
+                    language="id",
+                    task="transcribe",
+                )
+
             transcription = self.stt_processor.batch_decode(predicted_ids, skip_special_tokens=True)[0]
-            
+
             self.logger.info(f"Transcription result: '{transcription.strip()}'")
             return transcription.strip()
-            
+
         except Exception as e:
             self.logger.error(f"Error in local STT transcription: {e}", exc_info=True)
             raise
+        
+    def _clean_text(self, text: str) -> str:
+        """
+        Cleans the input text by removing unwanted characters and normalizing whitespace.
+        """
+        if not text:
+            return ""
+        
+        # First convert numbers to words
+        cleaned_text = self.konversi_angka_ke_kata(text)
+        
+        # Then clean punctuation and normalize whitespace
+        cleaned_text = re.sub(r"[^\w\s]", "", cleaned_text)
+        cleaned_text = re.sub(r"\s+", " ", cleaned_text).strip()
+        
+        return cleaned_text
+    
+    def _terbilang_helper(self, n: int) -> str:
+        """
+        Fungsi pembantu rekursif untuk mengonversi angka di bawah 1000.
+        Ini adalah inti dari logika konversi per tiga digit.
+        """
+        if n == 0:
+            return ""
+        
+        if n <= 11:
+            # Untuk angka 0-11
+            return self.SATUAN[n]
+        if n < 20:
+            # Untuk angka 12-19 ("belasan")
+            return self.SATUAN[n - 10] + " belas"
+        if n < 100:
+            # Untuk angka 20-99 ("puluhan")
+            parts = []
+            parts.append(self.SATUAN[n // 10] + " puluh")
+            remainder = n % 10
+            if remainder > 0:
+                parts.append(self.SATUAN[remainder])
+            return " ".join(parts)
+        if n < 1000:
+            # Untuk angka 100-999 ("ratusan")
+            parts = []
+            if n // 100 == 1:
+                parts.append("seratus")
+            else:
+                parts.append(self.SATUAN[n // 100] + " ratus")
+            remainder = n % 100
+            if remainder > 0:
+                parts.append(self._terbilang_helper(remainder))
+            return " ".join(parts)
+            
+        return ""  # Seharusnya tidak pernah tercapai oleh helper ini
+
+    def _konversi_nilai_ke_kata(self, n: int) -> str:
+        """
+        Mengonversi nilai integer menjadi representasi kata lengkap.
+        Menangani skala besar seperti ribu, juta, dst.
+        """
+        if n == 0:
+            return "nol"
+        
+        # Handle negative numbers
+        if n < 0:
+            return "negatif " + self._konversi_nilai_ke_kata(-n)
+        
+        # Batasi angka yang terlalu besar untuk mencegah masalah performa/overflow
+        if n >= 1000 ** len(self.SKALA):
+            return str(n)  # Kembalikan sebagai angka jika terlalu besar
+
+        list_kata = []
+        skala_idx = 0
+        
+        while n > 0:
+            # Ambil 3 digit terakhir dari angka
+            tiga_digit = n % 1000
+            
+            if tiga_digit > 0:
+                # Konversi 3 digit ini menjadi kata-kata
+                kata_tiga_digit = self._terbilang_helper(tiga_digit).strip()
+                
+                # Penanganan khusus untuk "seribu" (bukan "satu ribu")
+                if kata_tiga_digit == 'satu' and skala_idx == 1:  # skala_idx 1 = ribu
+                    list_kata.append('seribu')
+                else:
+                    # Tambahkan skala jika ada (misal: "juta", "ribu")
+                    if skala_idx > 0:
+                        kata_tiga_digit += " " + self.SKALA[skala_idx]
+                    list_kata.append(kata_tiga_digit)
+            
+            # Pindah ke 3 digit berikutnya
+            n //= 1000
+            skala_idx += 1
+            
+        # Balik urutan list (karena kita memproses dari skala terkecil) dan gabungkan
+        return " ".join(reversed(list_kata)).strip()
+    
+    def konversi_angka_ke_kata(self, text: str) -> str:
+        """
+        Mencari semua angka dalam teks dan mengonversinya ke dalam format
+        kata dalam Bahasa Indonesia (misal: "1500" menjadi "seribu lima ratus").
+        """
+        if not text:
+            return ""
+
+        def replacer(match):
+            """Fungsi yang akan dipanggil untuk setiap angka yang ditemukan."""
+            num_str = match.group(0)
+            try:
+                num = int(num_str)
+                return self._konversi_nilai_ke_kata(num)
+            except (ValueError, OverflowError):
+                return num_str
+            
+        return re.sub(r'\b\d+\b', replacer, text)
