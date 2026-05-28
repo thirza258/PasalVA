@@ -1,16 +1,34 @@
 import requests
 from core.config import get_settings
 from typing import List, Optional, Dict, Any
+import logging
+import time
+import threading
 
 settings = get_settings()
+
+logger = logging.getLogger(__name__)
 
 class PasalService:
     def __init__(self):
         self.base_url = settings.PASAL_BASE_URL
         self.api_key = settings.PASAL_API_KEY
+        self.min_request_interval = 0.5  # seconds
+        self._last_request_time = 0
+        self._lock = threading.Lock()
         
         if not self.api_key:
             raise ValueError("PASAL_API_KEY is not set in environment variables or config.")
+        
+    def _throttle(self):
+        with self._lock:
+            now = time.time()
+            elapsed = now - self._last_request_time
+
+            if elapsed < self.min_request_interval:
+                time.sleep(self.min_request_interval - elapsed)
+
+            self._last_request_time = time.time()
         
     def search_pasal(self,
         query: str,
@@ -40,6 +58,7 @@ class PasalService:
         SEARCH_URL = f"{self.base_url}/search"
 
         try:
+            self._throttle()
             response = requests.get(
                 SEARCH_URL,
                 headers=headers,
@@ -47,7 +66,8 @@ class PasalService:
                 timeout=timeout
             )
             response.raise_for_status() 
-
+            logger.info(f"Pasal API search successful for query: {query}")
+            logger.debug(f"Pasal API response: {response}")
             return response.json()
 
         except requests.exceptions.RequestException as e:
@@ -92,6 +112,7 @@ class PasalService:
         LAW_URL = f"{self.base_url}/laws"
 
         try:
+            self._throttle()
             response = requests.get(
                 LAW_URL,
                 headers=headers,
@@ -121,6 +142,7 @@ class PasalService:
         LAW_URL = f"{self.base_url}/laws/{frbr_uri}"
 
         try:
+            self._throttle()
             response = requests.get(
                 LAW_URL,
                 headers=headers,
@@ -175,4 +197,23 @@ class PasalService:
         
         return metadata_list
     
+    def _get_snippets_and_metadata(self, response: Dict[str, Any]):
+        snippets, metadatas = [], []
+        for item in response.get("results", []):
+            if "snippet" not in item:
+                continue  # skip results with no snippet
+            work = item.get("work", {})
+            meta = item.get("metadata") or {}
+            meta.update({
+                "frbr_uri": work.get("frbr_uri"),
+                "title":    work.get("title"),
+                "type":     work.get("type"),
+                "status":   work.get("status"),
+                "year":     work.get("year"),
+                "number":   work.get("number"),
+                "document": item["snippet"],  # for dedup in ChromaService
+            })
+            snippets.append(item["snippet"])
+            metadatas.append(meta)
+        return snippets, metadatas
     

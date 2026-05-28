@@ -1,3 +1,4 @@
+
 from services.llm_service import LLMService
 from services.rag_service import DenseRAGService, SparseRAGService
 from core.config import get_settings
@@ -31,7 +32,7 @@ class HybridRAGPipeline:
             context = "\n\n---\n\n".join(final_docs)
             
             
-            response = self.llm_service.generate_response(query, context, final_metas)
+            response = self.llm_service.generate_answer_with_context(query, context, final_metas)
             
             return response
         except Exception as e:
@@ -81,6 +82,26 @@ class HybridRAGPipeline:
         sorted_docs = sorted(rrf_scores.keys(), key=lambda doc: rrf_scores[doc], reverse=True)
         
         return sorted_docs[:self.top_k]
+    
+    def populate(self, documents: List[str], metadatas: List[Dict[str, Any]] = None):
+        try:
+            embeddings = self.dense_rag_service._get_embeddings(documents)
+            self.sparse_rag_service.chroma_client.insert_to_chroma(
+                collection_name=settings.SPARSE_RAG_COLLECTION,
+                documents=documents,
+                metadatas=metadatas,
+                embeddings=embeddings,
+                ids=[f"chunk_{i}" for i in range(len(documents))]
+            )
+            self.dense_rag_service.chroma_client.insert_to_chroma(
+                collection_name=settings.DENSE_RAG_COLLECTION,
+                documents=documents,
+                metadatas=metadatas,
+                embeddings=embeddings,
+                ids=[f"chunk_{i}" for i in range(len(documents))]
+            )
+        except Exception as e:
+            print(f"Error populating HybridRAGPipeline: {e}")
 
 
         

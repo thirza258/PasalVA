@@ -1,14 +1,10 @@
 import subprocess
 import logging
-
 from collections import deque
 from typing import List
-
 import torch
-
 from langchain_ollama import ChatOllama
 from langchain_core.output_parsers import PydanticOutputParser
-
 from core.config import get_settings
 from common.ai_interface import KeywordOutput
 
@@ -30,7 +26,7 @@ class LLMService:
         self.model_name = getattr(
             settings,
             "LLM_MODEL",
-            "gemma4:31b-cloud"
+            "deepsee"
         )
 
         self.base_url = getattr(
@@ -101,24 +97,18 @@ class LLMService:
     ) -> List[str]:
 
         try:
-            parser = PydanticOutputParser(
-                pydantic_object=KeywordOutput
-            )
+            structured_model = self.model.with_structured_output(KeywordOutput)
 
             prompt = f"""
-Extract the main legal keywords from this Indonesian query.
+    Extract the main legal keywords from this Indonesian query.
 
-Query:
-{query}
+    Query:
+    {query}
+    """
 
-{parser.get_format_instructions()}
-"""
+            response = structured_model.invoke(prompt)
 
-            response = self.model.invoke(prompt)
-
-            parsed = parser.parse(response.content)
-
-            return parsed.keywords
+            return response.keywords
 
         except Exception as e:
             logger.error(f"Keyword extraction failed: {e}")
@@ -222,3 +212,34 @@ Question:
                 ),
                 "context": ""
             }
+            
+    def generate_answer_with_context(
+        self,
+        query: str,
+        context: str,
+        metadatas: List[dict]
+    ) -> str:
+        try:
+            prompt = f"""
+You are an Indonesian legal assistant.
+Answer the user's question using the provided legal context.
+If the context is insufficient, say the information is unavailable.
+Context:
+{context}
+Question:
+{query}
+"""
+
+            response = self.model.invoke(prompt)
+
+            answer = response.content
+
+            self.chat_history.append({
+                "query": query,
+                "answer": answer
+            })
+
+            return answer
+        except Exception as e:
+            logger.error(f"Answer generation failed: {e}")
+            return "Maaf, gagal menghasilkan jawaban."

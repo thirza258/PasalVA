@@ -32,20 +32,14 @@ class ChromaService:
 
             for i, doc in enumerate(documents):
                 metadata = metadatas[i] if metadatas else {}
-
-                # ✅ Define unique key strategy
                 unique_key = metadata.get("doc_id") or self.create_hash_text(doc)
 
-                # ✅ Check duplicate using metadata
                 existing = self.collection.get(where={"doc_id": unique_key})
 
                 if existing and existing.get("ids"):
                     continue  # skip duplicate
 
-                # ✅ Ensure metadata always has doc_id
                 metadata = {**metadata, "doc_id": unique_key}
-
-                # ✅ Ensure ID exists
                 doc_id = ids[i] if ids else unique_key
 
                 filtered_docs.append(doc)
@@ -82,7 +76,14 @@ class ChromaService:
         result = self.collection.get(where={metadata_key: value})
         return bool(result and result.get("ids"))
     
-    
+    def get_collection_count(self) -> int:
+        try:
+            return self.collection.count()
+        except Exception as e:
+            print(f"Error getting collection count: {e}")
+            return 0
+        
+
     
     
         

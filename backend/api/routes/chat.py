@@ -1,4 +1,5 @@
 from api.models.models import QueryRequest
+from core.app_pipeline import AppPipeline
 from services.pipeline_service import HybridRAGPipeline
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.responses import StreamingResponse
@@ -16,7 +17,7 @@ settings = get_settings()
 # Define instances
 router = APIRouter()
 speech_service = SpeechService()
-rag_pipeline = HybridRAGPipeline()
+rag_pipeline = AppPipeline()  # Use AppPipeline which includes RAG and PasalService
 
 @router.websocket("/ws/chat")
 async def ask_question(websocket: WebSocket):
@@ -93,5 +94,5 @@ def query_endpoint(request: QueryRequest):
     if not query:
         raise HTTPException(status_code=400, detail="Query is required")
     
-    response = rag_pipeline.query(query, top_k=settings.TOP_K)
+    response = rag_pipeline.process_query(query)
     return response

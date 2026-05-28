@@ -4,15 +4,18 @@ from typing import List, Dict
 import torch
 import numpy as np
 from nltk.tokenize import sent_tokenize
+from core.config import get_settings
+
+settings = get_settings()
 
 class EvaluatorService:
-    def __init__(self, config):
+    def __init__(self):
         self.model = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2", 
                                   device="cuda" if torch.cuda.is_available() else "cpu")
 
-        self.upper_threshold = config.get("upper_threshold", 5.0)
-        self.lower_threshold = config.get("lower_threshold", 1.0)
-        self.strip_threshold = config.get("strip_threshold", 0.0)
+        self.upper_threshold = settings.upper_threshold
+        self.lower_threshold = settings.lower_threshold
+        self.strip_threshold = settings.strip_threshold
 
     def score_docs(self, query: str, docs: List[str]) -> List[float]:
         """Returns relevance scores for each doc, higher means more relevant."""
@@ -21,12 +24,16 @@ class EvaluatorService:
         pairs = [[query, doc] for doc in docs]
         return self.model.predict(pairs).tolist()
 
-    def evaluate(self, query: str, docs: List[str], metas: List[Dict] = None) -> tuple[str, List[str], List[Dict], float]:
+    def evaluate(self, query: str, docs: List[str], metas: List[Dict] = None):
         if not docs:
             return "incorrect", [], [], float("-inf")
 
         pairs = [[query, doc] for doc in docs]
-        scores = self.model.predict(pairs)
+
+        raw_scores = self.model.predict(pairs)
+
+        # Convert logits -> probabilities (0-1)
+        scores = torch.sigmoid(torch.tensor(raw_scores)).numpy()
 
         doc_labels = []
         for score in scores:
@@ -49,8 +56,9 @@ class EvaluatorService:
         if metas is None:
             metas = [{} for _ in docs]
 
-        filtered_docs  = []
+        filtered_docs = []
         filtered_metas = []
+
         for doc, meta, label in zip(docs, metas, doc_labels):
             if label != "incorrect":
                 filtered_docs.append(doc)

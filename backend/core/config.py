@@ -12,7 +12,6 @@ class Settings(BaseSettings):
     DB_PORT: str = os.getenv("DB_PORT", "5432")
     DB_NAME: str = os.getenv("DB_NAME", "pasal_db")
 
-    HF_EMBEDDING_MODEL: str = "Qwen/Qwen3-Embedding-0.6B"
     
     TTS_MODEL: str = "facebook/mms-tts-ind"
     STT_MODEL: str = "openai/whisper-small"
@@ -22,12 +21,16 @@ class Settings(BaseSettings):
     DENSE_EMBEDDING_MODEL: str = os.getenv("DENSE_EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B")
     TOP_K: int = int(os.getenv("TOP_K", "5"))
 
-    LLM_MODEL: str = "gemma4:31b-cloud"
+    LLM_MODEL: str = "gemma3:1b"
     LLM_BASE_URL: str = "http://127.0.0.1:11434"
     PASAL_BASE_URL: str = "https://pasal.id/api/v1"
     PASAL_API_KEY: str = os.getenv("PASAL_API_KEY", "Secret Key")
 
     VECTORSTORE_PATH: str = "vectorstore/"
+    
+    upper_threshold: float = 0
+    lower_threshold: float = 0
+    strip_threshold: float = 0
     
     class Config:
         env_file = ".env"

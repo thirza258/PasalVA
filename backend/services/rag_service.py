@@ -71,20 +71,20 @@ class DenseRAGService:
         )
             
     def retrieve(self, query: str, keyword: str = None, where_filter: Dict = None) -> tuple[List[str], List[Dict]]:
-        if self.collection.count() == 0:
-            print(f"Warning: Collection {self.collection.name} is empty.")
+        if self.chroma_client.get_collection_count() == 0:
+            print(f"Warning: Collection {self.chroma_client.collection.name} is empty.")
             return [], []  
             
         query_embeddings = self._get_embeddings([query])
         if not query_embeddings:
             return [], []
         
-        count = self.collection.count()
+        count = self.chroma_client.get_collection_count()
         if where_filter:
-            available = len(self.collection.get(where=where_filter)["documents"])
+            available = len(self.chroma_client.collection.get(where=where_filter)["documents"])
             count = available if available > 0 else count
 
-        results = self.collection.query(
+        results = self.chroma_client.collection.query(
             query_embeddings=query_embeddings,
             n_results=min(self.top_k, count),
             where=where_filter,             
@@ -95,6 +95,19 @@ class DenseRAGService:
             return [], []
             
         return results["documents"][0], results["metadatas"][0]
+    
+    def populate(self, documents: List[str], metadatas: List[Dict[str, Any]] = None):
+        try:
+            embeddings = self._get_embeddings(documents)
+            self.chroma_client.insert_to_chroma(
+                collection_name=settings.DENSE_RAG_COLLECTION,
+                documents=documents,
+                metadatas=metadatas,
+                embeddings=embeddings,
+                ids=[f"chunk_{i}" for i in range(len(documents))]
+            )
+        except Exception as e:
+            print(f"Error populating HybridRAGPipeline: {e}")
     
 class SparseRAGService:
     def __init__(self):
@@ -117,13 +130,13 @@ class SparseRAGService:
         if self._index_loaded:
             return True
 
-        count = self.collection.count()
+        count = self.chroma_client.get_collection_count()
         if count == 0:
             print("Warning: No documents indexed.")
             return False
 
         print(f"Loading {count} chunks from ChromaDB into BM25...")
-        all_docs = self.collection.get()
+        all_docs = self.chroma_client.collection.get()
         
         self.documents = all_docs["documents"]
         self.metadatas = all_docs["metadatas"]
@@ -161,14 +174,14 @@ class SparseRAGService:
         if not self._load_index_from_chroma():
             return [], []
         
-        if self.collection.count() == 0:
+        if self.chroma_client.get_collection_count() == 0:
             print("Warning: No documents indexed.")
             return [], []
         
         search_term = keyword if keyword else query
         
         if where_filter:
-            filtered_result = self.collection.get(where=where_filter)
+            filtered_result = self.chroma_client.collection.get(where=where_filter)
             filtered_docs = filtered_result["documents"]
             filtered_metas = filtered_result["metadatas"]
             if not filtered_docs:
@@ -194,7 +207,7 @@ class SparseRAGService:
         if not self._load_index_from_chroma():
             return [], []
         
-        if self.collection.count() == 0:
+        if self.chroma_client.get_collection_count() == 0:
             print("Warning: No documents indexed.")
             return [], []
         
