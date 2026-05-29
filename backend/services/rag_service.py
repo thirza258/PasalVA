@@ -10,6 +10,9 @@ from nltk.tokenize import word_tokenize
 import re
 import numpy as np
 from rank_bm25 import BM25Okapi
+import logging
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -17,6 +20,7 @@ class DenseRAGService:
     def __init__(self):
         self.base_url = settings.LLM_BASE_URL
         self.ollama_client = ollama.Client(host=self.base_url)
+        self._populating = False
         
         self.embedding_model = settings.DENSE_EMBEDDING_MODEL
         self.llm_model = settings.LLM_MODEL
@@ -97,7 +101,11 @@ class DenseRAGService:
         return results["documents"][0], results["metadatas"][0]
     
     def populate(self, documents: List[str], metadatas: List[Dict[str, Any]] = None):
+        if self._populating:
+            logger.warning("populate() called recursively - skipping")
+            return
         try:
+            self._populating = True
             embeddings = self._get_embeddings(documents)
             self.chroma_client.insert_to_chroma(
                 collection_name=settings.DENSE_RAG_COLLECTION,
@@ -108,6 +116,8 @@ class DenseRAGService:
             )
         except Exception as e:
             print(f"Error populating HybridRAGPipeline: {e}")
+        finally:
+            self._populating = False
     
 class SparseRAGService:
     def __init__(self):

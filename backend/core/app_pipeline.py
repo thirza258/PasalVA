@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 class AppPipeline:
     def __init__(self):
+        
         self.speech_service = SpeechService()
         self.rag_pipeline = DenseRAGService()
         self.chunk_service = ChunkService()
