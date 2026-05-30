@@ -13,7 +13,7 @@ function useChat() {
     { 
       id: generateUniqueId("bot"), 
       role: "bot", 
-      text: "Welcome to the archives. How may I assist you today?" 
+      text: "Selamat datang di Pasal VA. Bagaimana saya bisa membantu Anda hari ini?" 
     }
   ]);
   const [isLoading, setIsLoading] = useState(false);
@@ -70,7 +70,7 @@ function useChat() {
       { 
         id: generateUniqueId("bot"), 
         role: "bot", 
-        text: "Welcome to the archives. How may I assist you today?" 
+        text: "Selamat datang di Pasal VA. Bagaimana saya bisa membantu Anda hari ini?" 
       }
     ]);
   }, []);

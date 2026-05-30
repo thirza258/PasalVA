@@ -17,33 +17,34 @@ export default function PasalChatbot() {
     response,
     ttsAudioUrl,
     startRecording,
-    stopRecording
+    stopRecording,
   } = useVoiceAgent();
-  const { isSpeaking, speak } = useSpeechSynthesis();
-  
+  const { isSpeaking, isTTSProcessing, speak, stop, error } = useSpeechSynthesis();
+
   const [input, setInput] = useState("");
   const isUserTypingRef = useRef(false);
+  const isAnyLoading = isLoading || isTTSProcessing || isProcessing;
 
   // Send voice response to chat when available
   useEffect(() => {
     const responseStr = typeof response === "string" ? response : "";
     const transcriptStr = typeof transcript === "string" ? transcript : "";
-    
+
     if (!responseStr || !transcriptStr) return;
-    
+
     // Check if messages with this exact text already exist (using 'text' field)
     const hasUserMessage = messages.some(
-      m => m.role === "user" && m.text === transcriptStr
+      (m) => m.role === "user" && m.text === transcriptStr,
     );
     const hasAssistantMessage = messages.some(
-      m => m.role === "bot" && m.text === responseStr
+      (m) => m.role === "bot" && m.text === responseStr,
     );
-    
+
     // Only add if they don't exist
     if (!hasUserMessage && transcriptStr.trim()) {
       sendMessage(transcriptStr);
     }
-    
+
     if (!hasAssistantMessage && responseStr.trim()) {
       // Add slight delay for ordering, with unique ID generation handled by useChat
       setTimeout(() => {
@@ -55,12 +56,19 @@ export default function PasalChatbot() {
   // Auto-speak TTS response when available
   useEffect(() => {
     const responseStr = typeof response === "string" ? response : "";
-    
+
     if (ttsAudioUrl && responseStr) {
       const audio = new Audio(ttsAudioUrl);
-      audio.play().catch(err => console.error("TTS playback failed:", err));
+      audio.play().catch((err) => console.error("TTS playback failed:", err));
     }
   }, [ttsAudioUrl, response]);
+
+    useEffect(() => {
+    return () => {
+      stop(); // Clean up audio resources
+    };
+  }, [stop]);
+
 
   // Track manual typing to avoid conflicts
   const handleInputChange = useCallback((value) => {
@@ -76,12 +84,15 @@ export default function PasalChatbot() {
     }
   }, [input, sendMessage]);
 
-  const handleKeyDown = useCallback((e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  }, [handleSend]);
+  const handleKeyDown = useCallback(
+    (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        handleSend();
+      }
+    },
+    [handleSend],
+  );
 
   // Toggle voice recording
   const handleToggleVoice = useCallback(() => {
@@ -100,13 +111,12 @@ export default function PasalChatbot() {
   }, [isRecording, stopRecording]);
 
   // Determine loading state (text or voice processing)
-  const isAnyLoading = isLoading || isProcessing;
 
   return (
     <div className="min-h-screen bg-stone-200 flex items-center justify-center p-4">
       <BookFrame>
         <ChatHeader 
-          isSpeaking={isSpeaking || !!ttsAudioUrl}
+          isSpeaking={isSpeaking}
           isProcessing={isProcessing}
         />
         
@@ -114,7 +124,7 @@ export default function PasalChatbot() {
           messages={messages} 
           isLoading={isAnyLoading} 
           onSpeak={speak} 
-          isSpeaking={isSpeaking || !!ttsAudioUrl}
+          isSpeaking={isSpeaking}
         />
         
         <ChatInput
@@ -139,9 +149,11 @@ export default function PasalChatbot() {
           </div>
         )}
 
-        {/* Hidden audio element for TTS playback */}
-        {ttsAudioUrl && (
-          <audio src={ttsAudioUrl} className="hidden" autoPlay onEnded={(e) => e.target.remove()} />
+        {/* Error toast for TTS failures */}
+        {error && (
+          <div className="fixed bottom-24 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full text-sm font-medium shadow-lg bg-red-500 text-white z-50 animate-pulse">
+            {error}
+          </div>
         )}
       </BookFrame>
     </div>

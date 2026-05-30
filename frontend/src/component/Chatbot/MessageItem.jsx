@@ -1,7 +1,6 @@
+import { memo } from "react";
 
-import {memo} from "react";
-
-const MessageItem = memo(({ msg, isLast, onSpeak, isSpeaking }) => (
+const MessageItem = memo(({ msg, isLast, onSpeak, isSpeaking, isProcessing }) => (
   <div className="group" aria-label={`${msg.role} message`}>
     <div className="flex items-start gap-3">
       <span className={`font-bold text-sm uppercase tracking-wider pt-1 ${msg.role === 'user' ? 'text-amber-700' : 'text-emerald-700'}`}>
@@ -11,12 +10,12 @@ const MessageItem = memo(({ msg, isLast, onSpeak, isSpeaking }) => (
       {msg.role === 'bot' && (
         <button
           onClick={() => onSpeak(msg.text)}
-          disabled={isSpeaking}
-          className="opacity-60 hover:opacity-100 p-2 rounded-full hover:bg-amber-200 transition disabled:opacity-30"
+          disabled={isSpeaking || isProcessing}
+          className="opacity-60 hover:opacity-100 p-2 rounded-full hover:bg-amber-200 transition disabled:opacity-30 disabled:cursor-not-allowed"
           aria-label="Listen to response"
           title="Listen to response"
         >
-          🔊
+          {isProcessing && isSpeaking ? "⏳" : "🔊"}
         </button>
       )}
     </div>
