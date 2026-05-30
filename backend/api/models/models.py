@@ -16,3 +16,6 @@ class ChatResponse(BaseModel):
 class QueryRequest(BaseModel):
     query: str
     
+class TTSRequest(BaseModel):
+    text: str
+    

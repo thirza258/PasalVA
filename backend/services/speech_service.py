@@ -95,7 +95,7 @@ class SpeechService:
                 self.logger.info("Received empty audio stream.")
                 return ""
 
-            # ✅ Use soundfile to decode WAV/MP3/etc. properly — handles headers automatically
+    
             audio_buffer = io.BytesIO(audio_bytes)
             raw_waveform_np, file_sample_rate = sf.read(audio_buffer, dtype="float32", always_2d=False)
 
@@ -148,20 +148,38 @@ class SpeechService:
             self.logger.error(f"Error in local STT transcription: {e}", exc_info=True)
             raise
         
+    def _expand_abbreviations(self, text: str) -> str:
+        """
+        Simple abbreviation expander for Indonesian TTS.
+        
+        """
+        if not text:
+            return text
+        
+        pattern = r'\b([A-Z]{2,})\b'
+        
+        def replace_abbrev(match):
+            abbrev = match.group(1)
+
+            return " ".join(abbrev)
+        
+        return re.sub(pattern, replace_abbrev, text)
+    
     def _clean_text(self, text: str) -> str:
         """
-        Cleans the input text by removing unwanted characters and normalizing whitespace.
+        Cleans and preprocesses text for TTS:
+        1. Expand abbreviations → 2. Convert numbers → 3. Clean punctuation
         """
         if not text:
             return ""
         
-        # First convert numbers to words
+        text = self._expand_abbreviations(text)
+        
         cleaned_text = self.konversi_angka_ke_kata(text)
         
-        # Then clean punctuation and normalize whitespace
         cleaned_text = re.sub(r"[^\w\s]", "", cleaned_text)
         cleaned_text = re.sub(r"\s+", " ", cleaned_text).strip()
-        
+    
         return cleaned_text
     
     def _terbilang_helper(self, n: int) -> str:
