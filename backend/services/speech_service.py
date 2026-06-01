@@ -94,12 +94,10 @@ class SpeechService:
             if not audio_bytes:
                 self.logger.info("Received empty audio stream.")
                 return ""
-
     
             audio_buffer = io.BytesIO(audio_bytes)
             raw_waveform_np, file_sample_rate = sf.read(audio_buffer, dtype="float32", always_2d=False)
 
-            # If stereo, mix down to mono
             if raw_waveform_np.ndim == 2:
                 raw_waveform_np = raw_waveform_np.mean(axis=1)
 
