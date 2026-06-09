@@ -98,7 +98,15 @@ class DenseRAGService:
         if not results["documents"] or not results["documents"][0]:
             return [], []
             
-        return results["documents"][0], results["metadatas"][0]
+        documents = results["documents"][0]
+
+        metadatas = (
+            results.get("metadatas", [[]])[0]
+            if results.get("metadatas")
+            else []
+        )
+
+        return documents, metadatas
     
     def populate(self, documents: List[str], metadatas: List[Dict[str, Any]] = None):
         if self._populating:

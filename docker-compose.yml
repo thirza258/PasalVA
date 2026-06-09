@@ -18,12 +18,18 @@ services:
     container_name: chromadb-pasal
     ports:
       - "8011:8000"
+    volumes:
+      - ./chroma_data:/data
     environment:
       - IS_PERSISTENT=TRUE
-      - PERSIST_DIRECTORY=/chroma/chroma
-    volumes:
-      - chroma_data:/chroma/chroma
+      - PERSIST_DIRECTORY=/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/api/v2/heartbeat || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
 
 volumes:
   chroma_data:

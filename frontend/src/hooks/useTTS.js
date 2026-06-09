@@ -6,24 +6,21 @@ function useTTS(ttsEndpoint = '/api/tts') {
 
   const speak = useCallback(async (text) => {
     if (!text || !ttsEndpoint) return;
-    stop(); // Stop any currently playing audio
+    stop();
 
     try {
       setIsSpeaking(true);
 
-      // 🔧 ADAPT THIS TO YOUR TTS API FORMAT
       const response = await fetch(ttsEndpoint, {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
-          // 'Authorization': 'Bearer YOUR_API_KEY' // Uncomment if needed
         },
-        body: JSON.stringify({ text }) // Change to { input: text } or query params if your API expects it
+        body: JSON.stringify({ text }) 
       });
 
       if (!response.ok) throw new Error(`TTS request failed: ${response.status}`);
 
-      // 🔹 HANDLE RESPONSE: Blob (standard audio file) or JSON/Base64
       const audioBlob = await response.blob();
       const audioUrl = URL.createObjectURL(audioBlob);
 
@@ -32,7 +29,7 @@ function useTTS(ttsEndpoint = '/api/tts') {
 
       audio.onended = () => {
         setIsSpeaking(false);
-        URL.revokeObjectURL(audioUrl); // Prevent memory leaks
+        URL.revokeObjectURL(audioUrl);
       };
       audio.onerror = () => {
         setIsSpeaking(false);
@@ -55,7 +52,7 @@ function useTTS(ttsEndpoint = '/api/tts') {
     }
   }, []);
 
-  useEffect(() => stop, [stop]); // Cleanup on unmount
+  useEffect(() => stop, [stop]); 
 
   return { isSpeaking, speak, stop };
 }

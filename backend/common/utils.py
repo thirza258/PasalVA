@@ -5,12 +5,10 @@ import wave
 service = SpeechService()
 
 
-async def stt_async(audio_file_path: str) -> str:
-    async def chunk_generator():
-        with open(audio_file_path, "rb") as f:
-            while chunk := f.read(4096):  # 4KB chunks
-                yield chunk
-    return await service.transcribe_speech(chunk_generator())
+async def stt_async(audio_bytes: bytes) -> str:
+    async def single_chunk():
+        yield audio_bytes
+    return await service.transcribe_speech(single_chunk())
 
 async def tts_async(text: str) -> str:
     audio_chunks = []

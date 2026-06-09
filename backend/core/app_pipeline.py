@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 class AppPipeline:
     def __init__(self):
-        
         self.speech_service = SpeechService()
         self.rag_pipeline = DenseRAGService()
         self.chunk_service = ChunkService()
@@ -31,7 +30,6 @@ class AppPipeline:
                 "source_documents": []
             }
 
-        # --- Step 1: Ensure collection is populated before retrieval ---
         self._ensure_populated(query)
 
         logger.info("Extracting keywords...")
@@ -41,7 +39,6 @@ class AppPipeline:
         for kw in keywords:
             self._ensure_populated(kw)
 
-        # --- Step 2: Retrieve from RAG ---
         try:
             retrieved_docs, retrieved_metas = self.rag_pipeline.retrieve(query, keyword=keywords)
         except Exception as e:
@@ -53,7 +50,6 @@ class AppPipeline:
                 logger.error(f"Retrieval failed again after populate: {e2}")
                 retrieved_docs, retrieved_metas = [], []
 
-        # --- Step 3: Evaluate retrieved docs ---
         try:
             decision = self.evaluator_service.evaluate(query, retrieved_docs, retrieved_metas)
         except Exception as e:
@@ -61,7 +57,6 @@ class AppPipeline:
             decision = "incorrect"
         logger.info(f"Evaluator decision: {decision}")
 
-        # --- Step 4: Generate answer based on decision ---
         pasal_info = None
 
         if decision == "correct" and retrieved_docs:
@@ -73,10 +68,9 @@ class AppPipeline:
                 )
             except Exception as e:
                 logger.error(f"LLM answer generation failed: {e}")
-                decision = "incorrect"  # fall through to pasal fallback
+                decision = "incorrect"
 
         if decision in ("ambiguous", "incorrect") or not retrieved_docs:
-            logger.info("Decision is bad or no docs — fetching from Pasal and repopulating...")
             pasal_info = self._populate_from_pasal(query, keywords)
 
             if pasal_info:
@@ -116,7 +110,6 @@ class AppPipeline:
         """
         search_terms = [query]
 
-        # Also search by each keyword individually for broader coverage
         if keywords:
             search_terms += keywords
 

@@ -33,9 +33,7 @@ async def process_voice(audio: UploadFile = File(...)):
             temp_wav_path = tmp.name
 
         transcription = await stt_async(temp_wav_path)
-
         response_text = rag_pipeline.process_query(transcription)
-
         tts_output_path = f"temp_tts_{uuid.uuid4().hex}.wav"
         
         tts_base64 = ""
@@ -54,7 +52,6 @@ async def process_voice(audio: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"Voice processing failed: {str(e)}")
         
     finally:
-        # Cleanup temp files
         for path in [temp_wav_path, tts_output_path]:
             if path and os.path.exists(path):
                 try:
