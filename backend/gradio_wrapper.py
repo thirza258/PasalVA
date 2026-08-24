@@ -1,64 +1,71 @@
+"""Standalone Gradio demo for the speech services.
+
+Useful for checking STT/TTS in isolation, without the RAG pipeline or the React
+frontend. Not part of the deployed application.
+
+    python backend/gradio_wrapper.py
+"""
+
+from __future__ import annotations
+
 import asyncio
+import sys
 import tempfile
-import wave
-import numpy as np
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
 import gradio as gr
-from services.speech_service import SpeechService  # adjust import
-import soundfile as sf
+
+from common.utils import stt_async, tts_async
+from services.speech_service import SpeechService
+
 service = SpeechService()
 
-async def tts_async(text: str) -> str:
-    # Collect all audio chunks
-    audio_chunks = []
-    async for chunk in service.generate_speech_facebook(text):
-        audio_chunks.append(chunk)
-    full_audio = b''.join(audio_chunks)
 
-    # Save to a temporary WAV file (adjust format if needed)
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
-        with wave.open(tmp.name, 'wb') as wav:
-            # You may need to extract sample width, channels, etc. from your model
-            # For VitsModel, typical: 1 channel, 16-bit, sample rate = service.tts_sampling_rate
-            wav.setnchannels(1)
-            wav.setsampwidth(2)  # 16-bit = 2 bytes
-            wav.setframerate(service.tts_sampling_rate)
-            wav.writeframes(full_audio)
-        return tmp.name
-
-# Synchronous Gradio entry point (runs the async function)
 def text_to_speech(text: str):
-    return asyncio.run(tts_async(text))
+    if not text or not text.strip():
+        return None
+    # tts_async writes the WAV bytes through verbatim. The previous version
+    # re-wrapped an already-complete WAV in a second header via writeframes.
+    return asyncio.run(tts_async(text, service=service))
 
-async def stt_async(audio_file_path: str) -> str:
-    async def chunk_generator():
-        with open(audio_file_path, "rb") as f:
-            while chunk := f.read(4096):  # 4KB chunks
-                yield chunk
-    return await service.transcribe_speech(chunk_generator())
 
-def speech_to_text(audio_file_path) -> str:
-    if audio_file_path is None:
+def speech_to_text(audio) -> str:
+    if audio is None:
         return ""
-    
-    # Gradio tuple case: (sample_rate, np_array) → write to temp WAV
-    if isinstance(audio_file_path, tuple):
-        sr, audio_np = audio_file_path
+
+    # Gradio hands back either a path or a (sample_rate, ndarray) tuple.
+    if isinstance(audio, tuple):
+        import soundfile as sf
+
+        sample_rate, samples = audio
         with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
-            sf.write(tmp.name, audio_np, sr)
-            audio_file_path = tmp.name
+            sf.write(tmp.name, samples, sample_rate)
+            audio = tmp.name
 
-    return asyncio.run(stt_async(audio_file_path))
+    return asyncio.run(stt_async(audio, service=service))
 
-with gr.Blocks(title="Speech Service Demo") as demo:
-    gr.Markdown("# Text-to-Speech & Speech-to-Text")
-    with gr.Tab("TTS"):
-        text_input = gr.Textbox(label="Enter text")
-        audio_output = gr.Audio(label="Generated Speech")
-        text_input.change(fn=text_to_speech, inputs=text_input, outputs=audio_output)
-    with gr.Tab("STT"):
-        mic_input = gr.Audio(sources=["microphone"], type="filepath", label="Speak here")
-        text_output = gr.Textbox(label="Transcription")
-        mic_input.change(fn=speech_to_text, inputs=mic_input, outputs=text_output)
+
+with gr.Blocks(title="PasalVA Speech Demo") as demo:
+    gr.Markdown("# PasalVA — Speech Services")
+
+    with gr.Tab("Text to Speech"):
+        text_input = gr.Textbox(label="Teks", lines=3)
+        speak_button = gr.Button("Ucapkan", variant="primary")
+        audio_output = gr.Audio(label="Hasil")
+        # Fires on submit rather than on every keystroke, which used to
+        # re-synthesize the whole string on each character typed.
+        speak_button.click(fn=text_to_speech, inputs=text_input, outputs=audio_output)
+
+    with gr.Tab("Speech to Text"):
+        mic_input = gr.Audio(sources=["microphone", "upload"], type="filepath", label="Rekam")
+        transcribe_button = gr.Button("Transkripsi", variant="primary")
+        text_output = gr.Textbox(label="Transkrip", lines=3)
+        transcribe_button.click(fn=speech_to_text, inputs=mic_input, outputs=text_output)
+
 
 if __name__ == "__main__":
-    demo.launch(share=True)
+    demo.launch()

@@ -1,42 +1,61 @@
-from services.pasal_service import PasalService
-from langchain.tools import tool
-from typing import Optional
-import json
+"""LangChain tool wrappers around the Pasal API.
 
-pasal_service_instance = PasalService()
+The module used to build a ``PasalService`` at import time, which raised on a
+missing API key and made the module unimportable. The service is now created on
+first use.
+"""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from typing import Optional
+
+from langchain_core.tools import tool
+
+from services.pasal_service import PasalService
+
+
+@lru_cache(maxsize=1)
+def _pasal() -> PasalService:
+    return PasalService()
+
 
 @tool
 def tool_search_pasal(query: str, type: Optional[str] = None, limit: Optional[int] = 5) -> str:
-    """
-    Searches for specific legal articles (Pasal) based on a query.
-    Use this when the user asks about specific articles, keywords inside a law, or general legal clauses.
+    """Search Indonesian legal articles (Pasal) by keyword.
+
+    Use for questions about specific articles, clauses, or terms inside a law.
     """
     try:
-        result = pasal_service_instance.search_pasal(query=query, type=type, limit=limit)
-        return json.dumps(result) # LLMs process JSON strings better from tools
-    except Exception as e:
-        return f"Error executing tool: {str(e)}"
+        return json.dumps(_pasal().search_pasal(query=query, type=type, limit=limit))
+    except Exception as exc:
+        return f"Error executing tool: {exc}"
+
 
 @tool
-def tool_search_peraturan(type: Optional[str] = None, year: Optional[int] = None, status: Optional[str] = None, limit: Optional[int] = 5) -> str:
-    """
-    Searches for general laws and regulations (Peraturan) based on type, year, or status.
-    Use this when the user asks for a list of laws from a specific year, or wants to know if a law is active.
+def tool_search_peraturan(
+    type: Optional[str] = None,
+    year: Optional[int] = None,
+    status: Optional[str] = None,
+    limit: Optional[int] = 5,
+) -> str:
+    """List Indonesian laws and regulations by type, year, or legal status.
+
+    Use for "which laws from year X" or "is this regulation still in force".
     """
     try:
-        result = pasal_service_instance.search_peraturan(type=type, year=year, status=status, limit=limit)
-        return json.dumps(result)
-    except Exception as e:
-        return f"Error executing tool: {str(e)}"
+        return json.dumps(
+            _pasal().search_peraturan(type=type, year=year, status=status, limit=limit)
+        )
+    except Exception as exc:
+        return f"Error executing tool: {exc}"
+
 
 @tool
 def tool_search_hukum_detail(frbr_uri: str) -> str:
-    """
-    Retrieves the specific detailed metadata and content of a specific law from its FRBR URI.
-    Use this when you need more detailed information about a specific law, such as its full text, metadata, or related articles.
-    """
+    """Fetch the full metadata and text of one law from its FRBR URI."""
     try:
-        result = pasal_service_instance.search_hukum_detail(frbr_uri=frbr_uri)
-        return json.dumps(result)
-    except Exception as e:
-        return f"Error executing tool: {str(e)}"
+        return json.dumps(_pasal().search_hukum_detail(frbr_uri=frbr_uri))
+    except Exception as exc:
+        return f"Error executing tool: {exc}"

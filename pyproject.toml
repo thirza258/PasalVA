@@ -1,0 +1,23 @@
+[tool.pytest.ini_options]
+# The backend is a collection of top-level modules (`core.config`, `services.x`)
+# rather than an installed package, so put `backend/` on sys.path for tests.
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+# Integration/heavy tiers are opt-in: `pytest -m integration` overrides this.
+addopts = "-ra --strict-markers -m 'not integration and not heavy'"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "ignore::DeprecationWarning:pydantic.*",
+]
+markers = [
+    "integration: needs live ChromaDB / Ollama / network. Deselected by default; run with `pytest -m integration`.",
+    "heavy: needs the real torch / transformers / sentence-transformers stack installed.",
+]
+
+[tool.coverage.run]
+source = ["backend"]
+omit = [
+    "backend/tests/*",
+    "backend/gradio_wrapper.py",
+]

@@ -1,5 +1,6 @@
 // hooks/useVoiceAgent.js
 import { useState, useRef, useCallback, useEffect } from "react";
+import { askByVoice } from "../lib/api";
 
 function encodeWAV(samples, sampleRate) {
   const buffer = new ArrayBuffer(44 + samples.length * 2);
@@ -39,12 +40,66 @@ export function useVoiceAgent() {
   const [transcript, setTranscript] = useState("");
   const [response, setResponse] = useState("");
   const [ttsAudioUrl, setTtsAudioUrl] = useState(null);
+  const [sources, setSources] = useState([]);
+  const [error, setError] = useState(null);
 
   const streamRef = useRef(null);
   const audioContextRef = useRef(null);
   const sourceRef = useRef(null);
   const processorRef = useRef(null);
   const pcmChunksRef = useRef([]);
+
+  // Declared before its callers so their dependency arrays can name it.
+  const cleanupAudioResources = useCallback(() => {
+    // Disconnect and nullify processor
+    if (processorRef.current) {
+      try {
+        processorRef.current.disconnect();
+      } catch {
+        // Ignore if already disconnected
+      }
+      processorRef.current = null;
+    }
+
+    // Disconnect and nullify source
+    if (sourceRef.current) {
+      try {
+        sourceRef.current.disconnect();
+      } catch {
+        // Ignore if already disconnected
+      }
+      sourceRef.current = null;
+    }
+
+    // Stop and nullify media stream
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => {
+        try {
+          track.stop();
+        } catch {
+          // Ignore if already stopped
+        }
+      });
+      streamRef.current = null;
+    }
+
+    // Clear PCM chunks
+    pcmChunksRef.current = [];
+
+    // Close AudioContext ONLY if it exists and is not already closed
+    if (audioContextRef.current) {
+      const ctx = audioContextRef.current;
+      if (ctx.state !== "closed") {
+        ctx.close().catch(err => {
+          // Ignore errors if context is already closing/closed
+          if (err.name !== "InvalidStateError") {
+            console.warn("AudioContext close warning:", err);
+          }
+        });
+      }
+      audioContextRef.current = null;
+    }
+  }, []);
 
   const startRecording = useCallback(async () => {
     try {
@@ -79,7 +134,7 @@ export function useVoiceAgent() {
       console.error("Failed to start recording:", err);
       cleanupAudioResources();
     }
-  }, []);
+  }, [cleanupAudioResources]);
 
   const stopRecording = useCallback(async () => {
     // If not recording or already processing, ignore
@@ -116,84 +171,29 @@ export function useVoiceAgent() {
 
     // Send to backend
     try {
-      const formData = new FormData();
-      formData.append("audio", wavBlob, "recording.wav");
-
-      const res = await fetch("http://localhost:8000/chat/voice", {
-        method: "POST",
-        body: formData
-      });
-
-      if (!res.ok) {
-        const errorText = await res.text();
-        throw new Error(`Backend error ${res.status}: ${errorText}`);
-      }
-
-      const data = await res.json();
+      const data = await askByVoice(wavBlob);
       setTranscript(data.transcript || "");
       setResponse(data.response || "");
-      setTtsAudioUrl(data.tts_audio_base64 ? `data:audio/wav;base64,${data.tts_audio_base64}` : null);
+      setSources(data.sources || []);
+      setError(null);
+      setTtsAudioUrl(
+        data.tts_audio_base64
+          ? `data:audio/wav;base64,${data.tts_audio_base64}`
+          : null,
+      );
     } catch (err) {
       console.error("Voice processing error:", err);
+      // Surface the failure instead of silently blanking the UI, which made a
+      // backend error indistinguishable from the user saying nothing.
+      setError(err instanceof Error ? err.message : "Gagal memproses suara.");
       setTranscript("");
       setResponse("");
+      setSources([]);
       setTtsAudioUrl(null);
     } finally {
       setIsProcessing(false);
     }
-  }, [isRecording, isProcessing]);
-
-  // Safe cleanup function that checks state before closing
-  const cleanupAudioResources = useCallback(() => {
-    // Disconnect and nullify processor
-    if (processorRef.current) {
-      try {
-        processorRef.current.disconnect();
-      } catch (e) {
-        // Ignore if already disconnected
-      }
-      processorRef.current = null;
-    }
-
-    // Disconnect and nullify source
-    if (sourceRef.current) {
-      try {
-        sourceRef.current.disconnect();
-      } catch (e) {
-        // Ignore if already disconnected
-      }
-      sourceRef.current = null;
-    }
-
-    // Stop and nullify media stream
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => {
-        try {
-          track.stop();
-        } catch (e) {
-          // Ignore if already stopped
-        }
-      });
-      streamRef.current = null;
-    }
-
-    // Clear PCM chunks
-    pcmChunksRef.current = [];
-
-    // Close AudioContext ONLY if it exists and is not already closed
-    if (audioContextRef.current) {
-      const ctx = audioContextRef.current;
-      if (ctx.state !== "closed") {
-        ctx.close().catch(err => {
-          // Ignore errors if context is already closing/closed
-          if (err.name !== "InvalidStateError") {
-            console.warn("AudioContext close warning:", err);
-          }
-        });
-      }
-      audioContextRef.current = null;
-    }
-  }, []);
+  }, [isRecording, isProcessing, cleanupAudioResources]);
 
   const toggleRecording = useCallback(() => {
     if (isRecording || isProcessing) {
@@ -215,6 +215,8 @@ export function useVoiceAgent() {
     isProcessing,
     transcript,
     response,
+    sources,
+    error,
     ttsAudioUrl,
     startRecording,
     stopRecording,

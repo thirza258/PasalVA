@@ -1,322 +1,254 @@
-# PasalVA - Fully Local Indonesian Voice Agent with RAG
+# PasalVA — Indonesian legal voice agent with RAG
 
-PasalVA is a fully local voice agent optimized for the Indonesian language. It combines Speech-to-Text (STT), Retrieval-Augmented Generation (RAG), Large Language Models (LLMs), and Text-to-Speech (TTS) into a single privacy-preserving application that can run without cloud APIs.
-
-The system uses Indonesian law data from Pasal.id and a local vector database to provide legal question-answering capabilities while supporting both text and voice interactions.
+PasalVA answers questions about Indonesian law, by text or by voice, entirely on
+your own machine. Speech-to-text, retrieval, generation and speech synthesis all
+run locally; the only optional network call is to the pasal.id API when the
+local corpus cannot answer.
 
 ## Features
 
-* Fully local execution
-* Indonesian Speech-to-Text using Whisper
-* Retrieval-Augmented Generation (RAG)
-* Indonesian legal document retrieval
-* Local LLM inference through Ollama
-* Indonesian Text-to-Speech
-* Docker support
-* PostgreSQL storage
-* ChromaDB vector database
+- Fully local: Whisper (STT), Ollama (LLM + embeddings), MMS-TTS (Indonesian speech)
+- Hybrid retrieval — dense vectors + BM25, fused with reciprocal rank fusion
+- Corrective RAG: a multilingual cross-encoder judges retrieval quality and
+  falls back to a live legal API when the corpus comes up short
+- Per-answer citations down to the article, with revoked/amended status flagged
+- Ships with a working sample corpus, so a fresh clone answers questions immediately
 
-## Architecture
+## Stack
 
-```text
-User
-│
-├── Text Query
-│   │
-│   ▼
-│ Text Input
-│
-└── Voice Query
-    │
-    ▼
-Microphone
-    │
-    ▼
-Speech-to-Text
-    │
-    ▼
-Text Processing
-    │
-    ▼
-Retrieve Related Laws
-    │
-    ▼
-LLM (Ollama)
-    │
-    ▼
-Response Text
-    │
-    ├── Display in UI
-    │
-    ▼
-Text-to-Speech
-    │
-    ▼
-Speaker Output
-```
+| Component | Technology |
+| --- | --- |
+| Backend | FastAPI |
+| Frontend | React + Vite + Tailwind |
+| LLM runtime | Ollama |
+| LLM | Gemma 3 1B (configurable) |
+| Embeddings | bge-m3, 1024-d (configurable) |
+| Reranker | BAAI/bge-reranker-v2-m3 |
+| Speech-to-text | Whisper Small |
+| Text-to-speech | facebook/mms-tts-ind |
+| Vector store | ChromaDB |
+| Database | PostgreSQL (provisioned; not yet used by any route) |
 
-## Technology Stack
+## Quick start
 
-| Component       | Technology                  |
-| --------------- | --------------------------- |
-| Backend         | FastAPI                     |
-| Frontend        | React                       |
-| LLM Runtime     | Ollama                      |
-| LLM Model       | Gemma 3 1B                  |
-| Embedding Model | EmbeddingGemma              |
-| Speech-to-Text  | Whisper Small               |
-| Text-to-Speech  | Facebook MMS TTS Indonesian |
-| Vector Database | ChromaDB                    |
-| Database        | PostgreSQL                  |
-| Deployment      | Docker                      |
-
----
-
-## Prerequisites
-
-Before running the application, install:
-
-* Docker
-* Docker Compose
-* Python 3.11+
-* Ollama
-
-### Install Ollama
-
-https://ollama.com/download
-
-Verify installation:
+### 1. Infrastructure
 
 ```bash
-ollama --version
+docker compose up -d          # postgres, chromadb, ollama
+docker compose ps             # all three should be healthy
 ```
 
----
-
-## Download Required Models
-
-### Ollama Models
-
-Pull the required models:
+### 2. Models
 
 ```bash
 ollama pull gemma3:1b
-ollama pull embeddinggemma
+ollama pull bge-m3
 ```
 
-You can change the LLM and embedding model in:
+Whisper, MMS-TTS and the reranker download themselves from Hugging Face on first
+use (~2 GB total).
 
-```text
-backend/config.py
-```
-
-For example:
-
-```python
-LLM_MODEL = "gemma3:1b"
-EMBEDDING_MODEL = "embeddinggemma"
-```
-
----
-
-### Whisper Model
-
-Download:
-
-https://huggingface.co/openai/whisper-small
-
----
-
-### Cross Encoder Model
-
-Download:
-
-https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2
-
----
-
-### Indonesian TTS Model
-
-Download:
-
-https://huggingface.co/facebook/mms-tts-ind
-
----
-
-## Clone Repository
-
-```bash
-git clone https://github.com/thirza258/PasalVA.git
-cd PasalVA
-```
-
----
-
-## Start Infrastructure Services
-
-Run PostgreSQL and ChromaDB:
-
-```bash
-docker compose up -d
-```
-
-Verify containers:
-
-```bash
-docker ps
-```
-
-Expected services:
-
-* PostgreSQL
-* ChromaDB
-
----
-
-## Backend Setup
-
-Create virtual environment:
+### 3. Backend
 
 ```bash
 python -m venv venv
-```
-
-Activate environment:
-
-### Windows
-
-```bash
-venv\Scripts\activate
-```
-
-### Linux / macOS
-
-```bash
-source venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
+source venv/bin/activate            # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+
+cp .env.example .env                # optional; every default already works
+python backend/seed/inject_data.py  # load the sample corpus
+
+cd backend && uvicorn server:app --reload
 ```
 
----
+- API: <http://localhost:8000>
+- Docs: <http://localhost:8000/docs>
+- Health: <http://localhost:8000/chat/health>
 
-## Populate Legal Documents
-
-Before starting the application, populate the vector database:
-
-```bash
-python backend/seed/inject_data.py
-```
-
-This script loads legal documents and generates embeddings for retrieval.
-
----
-
-## Run Backend
-
-Start the FastAPI server:
-
-```bash
-uvicorn server:app --reload
-```
-
-Default endpoint:
-
-```text
-http://localhost:8000
-```
-
-Swagger UI:
-
-```text
-http://localhost:8000/docs
-```
-
----
-
-## Run Frontend
-
-Navigate to the frontend directory:
+### 4. Frontend
 
 ```bash
 cd frontend
-```
-
-Install dependencies:
-
-```bash
 npm install
+npm run dev                         # http://localhost:5173
 ```
 
-Run development server:
+Vite proxies `/chat` to the backend, so no host is hardcoded anywhere.
+
+### Everything in Docker
 
 ```bash
-npm run dev
+docker compose --profile app up -d --build   # frontend on :8080
 ```
 
-Default frontend URL:
+## Verifying it works
 
-```text
-http://localhost:5173
+```bash
+curl -s localhost:8000/chat/health | python -m json.tool
+# {"vector_store": "ok", "documents": 32, ...}
+
+curl -s localhost:8000/chat/query \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "Apa saja hak konsumen?"}' | python -m json.tool
 ```
 
----
+The response carries `answer`, `sources` (with citations and scores),
+`decision` (`correct` / `ambiguous` / `incorrect`) and `elapsed_ms`.
 
-## Project Structure
+## Tests
 
-```text
-PasalVA/
-├── backend/
-│   ├── api/
-│   ├── services/
-│   ├── rag/
-│   ├── seed/
-│   │   └── inject_data.py
-│   └── config.py
-│
-├── frontend/
-│
-├── chroma_data/
-│
-├── docker-compose.yml
-│
-├── requirements.txt
-│
-└── README.md
+```bash
+pip install -r requirements-dev.txt
+pytest
 ```
 
----
+323 unit tests, about a second, and no torch/chromadb/ollama required.
+A further 9 integration tests run against a live ChromaDB:
+
+```bash
+docker compose up -d chromadb && pip install chromadb
+pytest -m integration
+```
+
+See [docs/testing.md](docs/testing.md).
+
+## Using a real corpus
+
+The bundled `backend/seed/data/sample_regulations.csv` is 32 abridged provisions
+meant to prove the pipeline works. It is **not authoritative — do not cite it**.
+
+For real data, the sanctioned route is the pasal.id API (free self-serve token
+at <https://pasal.id/akun>):
+
+```bash
+export PASAL_API_KEY=pasal_...
+python backend/seed/fetch_corpus.py --out corpus.jsonl --full
+python backend/seed/inject_data.py --source corpus.jsonl
+```
+
+Bulk alternatives, their formats and their licensing are covered in
+[backend/seed/data/README.md](backend/seed/data/README.md). Indonesian
+legislation carries no copyright — UU 28/2014 (Hak Cipta) Pasal 42 excludes
+`peraturan perundang-undangan` from protection.
+
+Any CSV/JSON/JSONL works, as long as one column holds the text:
+
+```csv
+title,type,number,year,status,article,text
+UU Perlindungan Konsumen,UU,8,1999,berlaku,Pasal 4,"Hak konsumen adalah..."
+```
 
 ## Configuration
 
-You can modify the models used by the application inside:
+Everything lives in `backend/core/config.py` and can be overridden through the
+environment or `.env`. See [`.env.example`](.env.example) for the full list.
 
-```text
-backend/config.py
+The settings worth knowing about:
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `DENSE_EMBEDDING_MODEL` | `bge-m3` | An **Ollama tag**, not a Hugging Face repo id |
+| `EMBEDDING_DIM` | `1024` | Must match the model; a mismatch fails loudly |
+| `CANDIDATE_K` | `20` | Candidates per retriever before fusion |
+| `TOP_K` | `5` | Chunks that reach the LLM |
+| `RERANKER_MODEL` | `BAAI/bge-reranker-v2-m3` | Must be multilingual |
+| `upper_threshold` / `lower_threshold` | `0.55` / `0.20` | Calibrate against your corpus |
+| `PASAL_API_KEY` | *(empty)* | Without it, answers come from the local corpus only |
+
+Changing the embedding model means changing `EMBEDDING_DIM` and re-seeding:
+
+```bash
+python backend/seed/inject_data.py --reset
 ```
 
-Examples:
+Thresholds are starting points, not tuned values. To measure your own:
 
-```python
-LLM_MODEL = "gemma3:1b"
-EMBEDDING_MODEL = "embeddinggemma"
-WHISPER_MODEL = "small"
+```bash
+python backend/scripts/calibrate_thresholds.py \
+    --relevant relevant.txt --irrelevant irrelevant.txt
 ```
 
----
+## How retrieval works
+
+```
+query → keywords → dense + BM25 → RRF fusion → cross-encoder verdict
+                                                      │
+              correct ──► answer from corpus ─────────┤
+            ambiguous ──► strip irrelevant sentences ─┤
+            incorrect ──► fetch from pasal.id, retry ─┘
+```
+
+Full explanation, including why each parameter is what it is, in
+[docs/rag.md](docs/rag.md).
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/chat/query` | Ask a question as text |
+| `POST` | `/chat/voice` | Upload audio; returns transcript, answer and spoken reply |
+| `POST` | `/chat/tts` | Synthesize Indonesian speech from text |
+| `GET` | `/chat/health` | Vector store, model and API-key status |
+| `GET` | `/health` | Liveness probe (does not construct the pipeline) |
+
+## Project layout
+
+```
+backend/
+├── api/routes/chat.py        HTTP endpoints
+├── core/
+│   ├── config.py             all settings
+│   ├── deps.py               lazy singletons for dependency injection
+│   └── app_pipeline.py       retrieve → evaluate → correct → generate
+├── services/
+│   ├── chroma_service.py     vector store
+│   ├── embedding_service.py  the one place vectors are produced
+│   ├── rag_service.py        dense + sparse retrievers
+│   ├── pipeline_service.py   RRF fusion + reranking
+│   ├── evaluator_service.py  CRAG verdicts
+│   ├── llm_service.py        prompting and generation
+│   ├── pasal_service.py      pasal.id API client
+│   └── speech_service.py     Whisper + MMS-TTS
+├── seed/
+│   ├── inject_data.py        corpus ingestion
+│   ├── fetch_corpus.py       build a corpus from pasal.id
+│   └── data/                 bundled sample corpus
+├── scripts/calibrate_thresholds.py
+└── tests/                    336 tests (323 need no heavy deps)
+
+frontend/src/
+├── lib/api.js                the only place the backend URL appears
+├── hooks/                    useChat, useVoiceAgent, useSpeechSynthesis
+└── component/Chatbot/
+```
+
+## Troubleshooting
+
+**`/chat/health` reports `"vector_store": "empty"`** — run
+`python backend/seed/inject_data.py`.
+
+**Answers are always "informasi tidak tersedia"** — either the corpus is empty,
+or the embedding model that seeded it differs from the one querying it. Re-seed
+with `--reset` after checking `DENSE_EMBEDDING_MODEL`.
+
+**`Embedding dimension X != expected Y`** — working as intended: the collection
+was built with a different model. Set `EMBEDDING_DIM=X` and re-seed with
+`--reset`.
+
+**`Ollama returned no embeddings`** — the model is not pulled.
+`ollama pull bge-m3`. Note that Ollama tags are not Hugging Face repo ids.
+
+**First request is very slow** — Whisper, MMS-TTS and the reranker load on first
+use. Subsequent requests are fast; in Docker the `hf_models` volume keeps them
+across restarts.
 
 ## References
 
-* PasalVA Repository: https://github.com/thirza258/PasalVA
-* Pasal.id API: https://pasal.id/api
-* Whisper Small: https://huggingface.co/openai/whisper-small
-* Facebook MMS TTS Indonesian: https://huggingface.co/facebook/mms-tts-ind
-* Cross Encoder MiniLM: https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2
-* Ollama: https://ollama.com
+- [pasal.id API](https://pasal.id/en/api.md) · [peraturan.go.id](https://peraturan.go.id) · [JDIH BPK](https://peraturan.bpk.go.id)
+- [Whisper Small](https://huggingface.co/openai/whisper-small) · [MMS-TTS Indonesian](https://huggingface.co/facebook/mms-tts-ind) · [bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) · [bge-m3](https://ollama.com/library/bge-m3)
+- Yan et al., *Corrective Retrieval Augmented Generation*, 2024
+- Cormack et al., *Reciprocal Rank Fusion*, SIGIR 2009
 
 ## License
 
-This project is provided for educational and research purposes.
+Provided for educational and research purposes. Answers are not legal advice.

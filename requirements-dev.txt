@@ -1,0 +1,21 @@
+# Test / development dependencies.
+#
+# The unit test suite is deliberately runnable WITHOUT the heavy runtime deps
+# (torch, transformers, chromadb, sentence-transformers, ollama). conftest.py
+# installs lightweight stand-ins for those modules, so:
+#
+#   pip install -r requirements-dev.txt && pytest
+#
+# is enough to run the default suite. Integration tests are marked and skipped
+# unless the real services are reachable — see `pytest -m integration`.
+
+pytest>=8.0
+pytest-asyncio>=0.24
+pytest-cov>=5.0
+httpx>=0.27                    # fastapi.testclient
+fastapi>=0.115,<1.0
+python-multipart>=0.0.9
+pydantic>=2.7,<3.0
+pydantic-settings>=2.3
+python-dotenv>=1.0
+requests>=2.32

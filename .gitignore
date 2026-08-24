@@ -1,10 +1,25 @@
+# Python
 venv/
-.env
+.venv/
+.venv-test/
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
 
+# Environment
+.env
+
+# Data (the committed sample lives at backend/seed/data/sample_regulations.csv)
 regulation.csv
+backend/seed/data/corpus.jsonl
 chroma-data/
 chroma_data/
 
+# Notebooks
 test.ipynb
-regulation.csv
+
+# Node
+node_modules/
+dist/

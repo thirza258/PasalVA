@@ -1,43 +1,63 @@
-import subprocess
+"""Generation against a local Ollama model.
+
+Construction used to shell out to ``ollama list`` and, on a miss, block on
+``ollama pull`` — a multi-gigabyte download triggered as a side effect of
+importing an HTTP route module. Model loading is now lazy and pulling is
+opt-in via ``LLM_AUTO_PULL``.
+"""
+
+from __future__ import annotations
+
 import logging
+import subprocess
 from collections import deque
-from typing import List
-import torch
-from langchain_ollama import ChatOllama
-from langchain_core.output_parsers import PydanticOutputParser
-from core.config import get_settings
+from typing import Any, Deque, Dict, List, Optional, Sequence
+
 from common.ai_interface import KeywordOutput
-
-from common.tooling import (
-    tool_search_pasal,
-    tool_search_peraturan,
-    tool_search_hukum_detail,
-)
-
-settings = get_settings()
+from core.config import get_settings
+from services.rag_service import RetrievalResult
 
 logger = logging.getLogger(__name__)
 
+SYSTEM_PROMPT = """Anda adalah asisten hukum Indonesia yang teliti.
+
+Aturan yang wajib Anda patuhi:
+1. Jawab HANYA berdasarkan konteks hukum yang diberikan di bawah ini.
+2. Sebutkan sumbernya (nomor peraturan, tahun, pasal) untuk setiap pernyataan.
+3. Jika konteks tidak memuat jawabannya, katakan dengan jelas bahwa informasi
+   tersebut tidak tersedia dalam dokumen yang tersedia. Jangan mengarang.
+4. Jika peraturan yang dikutip berstatus dicabut atau diubah, sebutkan hal itu.
+5. Jawab dalam Bahasa Indonesia yang ringkas dan jelas.
+6. Akhiri dengan pengingat singkat bahwa jawaban ini bukan nasihat hukum resmi."""
+
+NO_ANSWER = (
+    "Maaf, saya tidak menemukan dasar hukum yang relevan untuk pertanyaan Anda "
+    "dalam dokumen yang tersedia."
+)
+GENERATION_FAILED = "Maaf, gagal menghasilkan jawaban saat ini. Silakan coba lagi."
+
+
+def format_context(results: Sequence[RetrievalResult]) -> str:
+    """Render retrieved chunks as a numbered, cited context block."""
+    blocks = []
+    for i, result in enumerate(results, start=1):
+        blocks.append(f"[{i}] Sumber: {result.citation()}\n{result.document.strip()}")
+    return "\n\n---\n\n".join(blocks)
+
 
 class LLMService:
-    def __init__(self, max_history_size=3):
-        self.template_version = "3.0.0"
-
-        self.model_name = getattr(
-            settings,
-            "LLM_MODEL",
-            "deepsee"
+    def __init__(self, max_history_size: Optional[int] = None, model: Any = None):
+        settings = get_settings()
+        self.settings = settings
+        self.template_version = "4.0.0"
+        self.model_name = settings.LLM_MODEL
+        self.base_url = settings.LLM_BASE_URL
+        self.chat_history: Deque[Dict[str, str]] = deque(
+            maxlen=max_history_size or settings.LLM_HISTORY_SIZE
         )
+        self._model = model
 
-        self.base_url = getattr(
-            settings,
-            "LLM_BASE_URL",
-            "http://127.0.0.1:11434"
-        )
-
-        self.chat_history = deque(maxlen=max_history_size)
-
-        self.model = self._initialize_model()
+    # -- model plumbing -----------------------------------------------------
 
     def _is_model_available(self) -> bool:
         try:
@@ -45,201 +65,124 @@ class LLMService:
                 ["ollama", "list"],
                 capture_output=True,
                 text=True,
-                check=True
+                check=True,
+                timeout=30,
             )
-
-            return (
-                self.model_name.lower()
-                in result.stdout.lower()
-            )
-
-        except Exception as e:
-            logger.error(f"Failed checking model: {e}")
+            return self.model_name.lower() in result.stdout.lower()
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("could not list ollama models: %s", exc)
             return False
 
-    def _download_model_if_needed(self):
-        if self._is_model_available():
-            logger.info(
-                f"Model '{self.model_name}' already exists"
-            )
+    def _download_model_if_needed(self) -> None:
+        if not self.settings.LLM_AUTO_PULL:
             return
+        if self._is_model_available():
+            return
+        logger.warning("pulling ollama model '%s' (this may take a while)", self.model_name)
+        try:
+            subprocess.run(["ollama", "pull", self.model_name], check=True, timeout=3600)
+        except (OSError, subprocess.SubprocessError) as exc:
+            # A failed pull should not prevent startup: the model may already be
+            # served by a remote Ollama that this host cannot shell into.
+            logger.error("ollama pull failed: %s", exc)
 
-        logger.warning(
-            f"Downloading model '{self.model_name}'"
-        )
+    def _initialize_model(self) -> Any:
+        from langchain_ollama import ChatOllama
 
-        subprocess.run(
-            ["ollama", "pull", self.model_name],
-            check=True
-        )
-
-    def _initialize_model(self):
         self._download_model_if_needed()
-
-        cuda_available = torch.cuda.is_available()
-
-        logger.info(f"CUDA available: {cuda_available}")
-
-        if cuda_available:
-            torch.backends.cudnn.benchmark = True
-            torch.backends.cuda.matmul.allow_tf32 = True
-
+        logger.info("connecting to Ollama model '%s' at %s", self.model_name, self.base_url)
         return ChatOllama(
             model=self.model_name,
             base_url=self.base_url,
-            temperature=0.2,
-            num_ctx=4096,
+            temperature=self.settings.LLM_TEMPERATURE,
+            num_ctx=self.settings.LLM_NUM_CTX,
         )
 
-    def get_keyword_from_query(
-        self,
-        query: str
-    ) -> List[str]:
+    @property
+    def model(self) -> Any:
+        if self._model is None:
+            self._model = self._initialize_model()
+        return self._model
 
-        try:
-            structured_model = self.model.with_structured_output(KeywordOutput)
+    # -- keyword extraction -------------------------------------------------
 
-            prompt = f"""
-    Extract the main legal keywords from this Indonesian query.
-
-    Query:
-    {query}
-    """
-
-            response = structured_model.invoke(prompt)
-
-            return response.keywords
-
-        except Exception as e:
-            logger.error(f"Keyword extraction failed: {e}")
-
+    def get_keyword_from_query(self, query: str) -> List[str]:
+        """Legal keywords for the sparse retriever. Never raises."""
+        if not query or not query.strip():
             return []
 
-    def retrieve_context(
-        self,
-        query: str
-    ):
+        prompt = (
+            "Ekstrak istilah hukum kunci dari pertanyaan berikut. "
+            "Kembalikan 2-5 istilah pencarian singkat dalam Bahasa Indonesia, "
+            "tanpa kata umum.\n\nPertanyaan:\n"
+            f"{query}"
+        )
 
         try:
-            keywords = self.get_keyword_from_query(query)
+            structured = self.model.with_structured_output(KeywordOutput)
+            response = structured.invoke(prompt)
+            keywords = list(getattr(response, "keywords", []) or [])
+        except Exception as exc:
+            logger.warning("structured keyword extraction failed: %s", exc)
+            keywords = []
 
-            contexts = []
+        if not keywords:
+            # Falling back to the query's own content words keeps the sparse
+            # retriever useful when the small local model cannot emit valid
+            # structured output.
+            from common.text import INDONESIAN_STOPWORDS, tokenize
 
-            for keyword in keywords:
+            keywords = [
+                t for t in tokenize(query, stopwords=INDONESIAN_STOPWORDS) if len(t) > 3
+            ][:5]
 
-                try:
-                    pasal = tool_search_pasal.invoke(keyword)
-                    contexts.append(str(pasal))
-                except Exception as e:
-                    logger.warning(
-                        f"Pasal search failed: {e}"
-                    )
+        cleaned = []
+        for kw in keywords:
+            kw = str(kw).strip()
+            if kw and kw.lower() not in {c.lower() for c in cleaned}:
+                cleaned.append(kw)
+        return cleaned[:5]
 
-                try:
-                    peraturan = tool_search_peraturan.invoke(
-                        keyword
-                    )
+    # -- generation ---------------------------------------------------------
 
-                    contexts.append(str(peraturan))
-
-                except Exception as e:
-                    logger.warning(
-                        f"Peraturan search failed: {e}"
-                    )
-
-                try:
-                    detail = tool_search_hukum_detail.invoke(
-                        keyword
-                    )
-
-                    contexts.append(str(detail))
-
-                except Exception as e:
-                    logger.warning(
-                        f"Detail search failed: {e}"
-                    )
-
-            return "\n\n".join(contexts)
-
-        except Exception as e:
-            logger.error(f"Context retrieval failed: {e}")
-
-            return ""
-
-    def generate_answer(
-        self,
-        query: str
-    ):
-
-        try:
-            context = self.retrieve_context(query)
-
-            prompt = f"""
-You are an Indonesian legal assistant.
-
-Answer the user's question using the provided legal context.
-
-If the context is insufficient,
-say the information is unavailable.
-
-Context:
-{context}
-
-Question:
-{query}
-"""
-
-            response = self.model.invoke(prompt)
-
-            answer = response.content
-
-            self.chat_history.append({
-                "query": query,
-                "answer": answer
-            })
-
-            return {
-                "response": answer,
-                "context": context
-            }
-
-        except Exception as e:
-            logger.error(f"Answer generation failed: {e}")
-
-            return {
-                "response": (
-                    "Maaf, gagal menghasilkan jawaban."
-                ),
-                "context": ""
-            }
-            
     def generate_answer_with_context(
         self,
         query: str,
         context: str,
-        metadatas: List[dict]
+        metadatas: Optional[Sequence[Dict]] = None,
     ) -> str:
+        if not context or not context.strip():
+            return NO_ANSWER
+
+        history = "\n".join(
+            f"Pengguna: {turn['query']}\nAsisten: {turn['answer']}"
+            for turn in self.chat_history
+        )
+
+        prompt = (
+            f"{SYSTEM_PROMPT}\n\n"
+            + (f"Riwayat percakapan:\n{history}\n\n" if history else "")
+            + f"Konteks hukum:\n{context}\n\nPertanyaan:\n{query}\n\nJawaban:"
+        )
+
         try:
-            prompt = f"""
-You are an Indonesian legal assistant.
-Answer the user's question using the provided legal context.
-If the context is insufficient, say the information is unavailable.
-Context:
-{context}
-Question:
-{query}
-"""
-
             response = self.model.invoke(prompt)
+            answer = getattr(response, "content", None) or str(response)
+        except Exception as exc:
+            logger.error("answer generation failed: %s", exc, exc_info=True)
+            return GENERATION_FAILED
 
-            answer = response.content
+        answer = answer.strip()
+        if not answer:
+            return NO_ANSWER
 
-            self.chat_history.append({
-                "query": query,
-                "answer": answer
-            })
+        self.chat_history.append({"query": query, "answer": answer})
+        return answer
 
-            return answer
-        except Exception as e:
-            logger.error(f"Answer generation failed: {e}")
-            return "Maaf, gagal menghasilkan jawaban."
+    def generate_answer_from_results(
+        self, query: str, results: Sequence[RetrievalResult]
+    ) -> str:
+        return self.generate_answer_with_context(query, format_context(results))
+
+    def reset_history(self) -> None:
+        self.chat_history.clear()

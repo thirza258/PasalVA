@@ -1,6 +1,6 @@
 import {memo} from "react";
 
-const ChatInput = memo(({ value, onChange, onSend, onKeyDown, isRecording, onToggleMic, isLoading }) => (
+const ChatInput = memo(({ value, onChange, onSend, onKeyDown, isRecording, onToggleMic, isLoading, placeholder }) => (
   <footer className="bg-amber-100 border-t border-amber-300 p-4 relative z-20">
     <div className="flex items-center gap-3">
       <button
@@ -18,7 +18,7 @@ const ChatInput = memo(({ value, onChange, onSend, onKeyDown, isRecording, onTog
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="Write your inquiry..."
+        placeholder={placeholder || "Ketik pertanyaan Anda..."}
         className="flex-1 bg-amber-50/80 border border-amber-300 rounded-lg px-4 py-3 text-stone-800 text-lg focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 placeholder:text-stone-400 backdrop-blur-sm"
         aria-label="Message input"
       />
@@ -33,7 +33,7 @@ const ChatInput = memo(({ value, onChange, onSend, onKeyDown, isRecording, onTog
     </div>
     {isRecording && (
       <p className="text-center text-xs text-red-600 mt-2 font-mono animate-pulse" aria-live="assertive">
-        🔴 Listening... Speak clearly
+        🔴 Mendengarkan... Silakan bicara
       </p>
     )}
   </footer>

@@ -1,11 +1,41 @@
-FROM pytorch/pytorch:2.10.0-cuda13.0-cudnn9-runtime
-FROM ollama/ollama:latest
+# The previous Dockerfile had two FROM lines — the pytorch base was silently
+# discarded and only ollama/ollama survived, an image with no Python app server
+# in it. Its CMD then pointed at `app.server:app`, but no `app` package exists.
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    # Keep model weights on a mounted volume instead of re-downloading several
+    # gigabytes on every container start.
+    HF_HOME=/models
+
 WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential libsndfile1 ffmpeg curl \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir -r requirements.txt
+# CPU-only torch: the default wheel drags in ~2GB of CUDA libraries that are
+# useless without a GPU. For GPU, build with
+#   --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+RUN pip install --upgrade pip \
+    && pip install --index-url "${TORCH_INDEX}" torch torchaudio \
+    && pip install -r requirements.txt
 
-COPY . .
+COPY backend/ /app/
 
-CMD ["uvicorn", "app.server:app", "--host", "0.0.0.0", "--port", "8000"]
+RUN useradd --create-home --uid 1000 pasal \
+    && mkdir -p /models && chown -R pasal:pasal /app /models
+USER pasal
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD curl -fsS http://localhost:8000/health || exit 1
+
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"]

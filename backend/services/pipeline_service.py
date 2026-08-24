@@ -1,108 +1,146 @@
+"""Hybrid retrieval: dense + BM25, fused with RRF, then cross-encoder reranked.
 
-from services.llm_service import LLMService
-from services.rag_service import DenseRAGService, SparseRAGService
+This module used to be dead code — ``app_pipeline`` imported only
+``DenseRAGService`` and the hybrid class was commented out. It also crashed on
+use: ``meta['document']`` raised ``KeyError`` for any chunk whose metadata did
+not carry a copy of its own text, which is every chunk the seed script writes.
+
+Results are now carried as :class:`RetrievalResult` objects, so a document and
+its metadata cannot come apart.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Sequence
+
 from core.config import get_settings
-from typing import List, Dict, Any
+from services.evaluator_service import EvaluatorService
+from services.rag_service import DenseRAGService, RetrievalResult, SparseRAGService
 
-settings = get_settings()
+logger = logging.getLogger(__name__)
+
+# Distinguishes "caller did not supply a retriever" from "caller explicitly
+# disabled it by passing None".
+_UNSET = object()
+
+
+def reciprocal_rank_fusion(
+    ranked_lists: Sequence[Sequence[RetrievalResult]], k: int = 60
+) -> List[RetrievalResult]:
+    """Fuse ranked lists with RRF (Cormack et al., 2009).
+
+    ``score(d) = Σ_lists 1 / (k + rank(d))`` where rank is 1-based. A document
+    present in only one list keeps that list's contribution — it is not
+    penalised, which is the property that makes RRF robust to one retriever
+    returning nothing.
+    """
+    fused: Dict[str, RetrievalResult] = {}
+    scores: Dict[str, float] = {}
+
+    for ranked in ranked_lists:
+        for rank, result in enumerate(ranked, start=1):
+            key = result.doc_id
+            scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank)
+            if key not in fused:
+                fused[key] = result
+            elif result.source not in fused[key].source:
+                # Remember that both retrievers agreed on this document.
+                fused[key].source = f"{fused[key].source}+{result.source}"
+
+    for key, result in fused.items():
+        result.score = scores[key]
+
+    return sorted(fused.values(), key=lambda r: r.score, reverse=True)
+
 
 class HybridRAGPipeline:
-    def __init__(self):    
-        self.sparse_rag_service = SparseRAGService()
-        self.dense_rag_service = DenseRAGService()
-        
-        self.llm_service = LLMService(max_history_size=5)
-        
+    """Retrieve → fuse → rerank. Generation lives in :mod:`core.app_pipeline`."""
+
+    def __init__(
+        self,
+        dense_service: Optional[DenseRAGService] = None,
+        sparse_service: Any = _UNSET,
+        evaluator: Optional[EvaluatorService] = None,
+    ):
+        settings = get_settings()
+        self.settings = settings
         self.top_k = settings.TOP_K
-        
-        
-    def query(self, query: str, keyword: str = None, top_k: int = 5) -> dict:
-        try:
-            sparse_docs, sparse_metas = self.sparse_rag_service.retrieve(query, keyword=keyword)
-            dense_docs, dense_metas = self.dense_rag_service.retrieve(query, keyword=keyword)
+        self.candidate_k = settings.CANDIDATE_K
+        self.rrf_k = settings.RRF_K
+        self.use_hybrid = settings.USE_HYBRID_RETRIEVAL
 
-            fused_docs = self.reciprocal_rank_fusion(sparse_docs, dense_docs)
-            final_docs = fused_docs[:top_k]
-            
-            final_metas = []
-            for meta in sparse_metas + dense_metas:
-                if meta['document'] in final_docs:
-                    final_metas.append(meta)
-            
-            context = "\n\n---\n\n".join(final_docs)
-            
-            
-            response = self.llm_service.generate_answer_with_context(query, context, final_metas)
-            
-            return response
-        except Exception as e:
-            print(f"Error in HybridRAGPipeline query: {e}")
-            return {
-                "answer": "Sorry, I couldn't process your request at this time.",
-                "source_documents": []
-            }
-            
-    def retrieve(self, query: str, keyword: List[str] = None) -> List[Dict[str, Any]]:
-        try:
-            sparse_docs, sparse_metas = self.sparse_rag_service.retrieve_with_keywords(query, keyword=keyword)
-            dense_docs, dense_metas = self.dense_rag_service.retrieve(query)
+        self.dense_rag_service = dense_service or DenseRAGService()
+        if sparse_service is _UNSET:
+            # Building the sparse retriever opens a second Chroma handle; skip
+            # it entirely when hybrid retrieval is switched off.
+            sparse_service = SparseRAGService() if self.use_hybrid else None
+        self.sparse_rag_service = sparse_service
+        self.evaluator = evaluator or EvaluatorService()
 
-            fused_docs = self.reciprocal_rank_fusion(sparse_docs, dense_docs)
-            final_docs = fused_docs[:self.top_k]
-            
-            final_metas = []
-            for meta in sparse_metas + dense_metas:
-                if meta['document'] in final_docs:
-                    final_metas.append(meta)
-            
-            return final_docs, final_metas
-        except Exception as e:
-            print(f"Error in HybridRAGPipeline retrieve: {e}")
+    # -- reads --------------------------------------------------------------
+
+    def retrieve(
+        self,
+        query: str,
+        keywords: Optional[Sequence[str]] = None,
+        top_k: Optional[int] = None,
+        rerank: bool = True,
+    ) -> List[RetrievalResult]:
+        """Candidate documents for a query, best first.
+
+        A failure in either retriever degrades the result rather than
+        destroying it — the other half still answers.
+        """
+        ranked_lists: List[List[RetrievalResult]] = []
+
+        try:
+            dense = self.dense_rag_service.retrieve(query, k=self.candidate_k)
+            ranked_lists.append(dense)
+            logger.info("dense retriever returned %d candidates", len(dense))
+        except Exception as exc:
+            logger.error("dense retrieval failed: %s", exc, exc_info=True)
+
+        if self.use_hybrid and self.sparse_rag_service is not None:
+            try:
+                sparse = self.sparse_rag_service.retrieve(
+                    query, k=self.candidate_k, keywords=keywords
+                )
+                ranked_lists.append(sparse)
+                logger.info("sparse retriever returned %d candidates", len(sparse))
+            except Exception as exc:
+                logger.error("sparse retrieval failed: %s", exc, exc_info=True)
+
+        if not any(ranked_lists):
             return []
-    
-    def reciprocal_rank_fusion(self, sparse_docs: List[str], dense_docs: List[str], k: int = 60) -> List[str]:
-        """
-        Combines two ranked lists of documents using the Reciprocal Rank Fusion (RRF) algorithm.
-        Formula: RRF_Score = 1 / (k + rank)
-        k is typically set to 60.
-        """
-        rrf_scores = {}
-        
-        def add_scores(docs: List[str]):
-            for rank, doc in enumerate(docs, start=1):
-                if doc not in rrf_scores:
-                    rrf_scores[doc] = 0.0
-                
-                # Add the RRF score for this rank
-                rrf_scores[doc] += 1.0 / (k + rank)
-                
-        add_scores(sparse_docs)
-        add_scores(dense_docs)
-        
-        sorted_docs = sorted(rrf_scores.keys(), key=lambda doc: rrf_scores[doc], reverse=True)
-        
-        return sorted_docs[:self.top_k]
-    
-    def populate(self, documents: List[str], metadatas: List[Dict[str, Any]] = None):
+
+        fused = reciprocal_rank_fusion(ranked_lists, k=self.rrf_k)
+
+        if not rerank:
+            return fused[: top_k or self.top_k]
+
         try:
-            embeddings = self.dense_rag_service._get_embeddings(documents)
-            self.sparse_rag_service.chroma_client.insert_to_chroma(
-                collection_name=settings.SPARSE_RAG_COLLECTION,
-                documents=documents,
-                metadatas=metadatas,
-                embeddings=embeddings,
-                ids=[f"chunk_{i}" for i in range(len(documents))]
-            )
-            self.dense_rag_service.chroma_client.insert_to_chroma(
-                collection_name=settings.DENSE_RAG_COLLECTION,
-                documents=documents,
-                metadatas=metadatas,
-                embeddings=embeddings,
-                ids=[f"chunk_{i}" for i in range(len(documents))]
-            )
-        except Exception as e:
-            print(f"Error populating HybridRAGPipeline: {e}")
+            return self.evaluator.rerank(query, fused[: self.candidate_k], top_k=top_k or self.top_k)
+        except Exception as exc:
+            logger.error("rerank failed, falling back to fused order: %s", exc)
+            return fused[: top_k or self.top_k]
 
+    # -- writes -------------------------------------------------------------
 
-        
-        
+    def index_documents(
+        self, documents: Sequence[str], metadatas: Optional[Sequence[Dict]] = None
+    ) -> int:
+        """Write to the dense store; the BM25 index rebuilds itself on demand."""
+        written = self.dense_rag_service.index_documents(documents, metadatas)
+        if self.sparse_rag_service is not None:
+            self.sparse_rag_service._indexed_count = -1
+        return written
+
+    populate = index_documents
+
+    @property
+    def chroma_client(self):
+        return self.dense_rag_service.chroma_client
+
+    def document_count(self) -> int:
+        return self.dense_rag_service.chroma_client.get_collection_count()

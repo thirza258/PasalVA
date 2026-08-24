@@ -1,141 +1,262 @@
+"""End-to-end query orchestration: retrieve → evaluate → (correct) → generate.
 
-from typing import Any, Dict
+Faults this replaces:
 
-from services.chunk_service import ChunkService
-from services.llm_service import LLMService
-from services.pasal_service import PasalService
-# from services.pipeline_service import HybridRAGPipeline
-from services.rag_service import DenseRAGService, SparseRAGService
-from services.speech_service import SpeechService
-from services.evaluator_service import EvaluatorService
+* ``response`` could be referenced before assignment. If ``decision`` came back
+  as anything other than the exact strings the two ``if`` blocks tested for,
+  neither branch ran and the return statement raised ``UnboundLocalError``. The
+  evaluator's own inconsistent return type made that reachable.
+* ``_ensure_populated`` ran once per query *and* once per extracted keyword.
+  Because the collection could never actually be written to, the count stayed 0
+  and every one of those calls re-fetched the whole Pasal API behind a 0.5s
+  throttle — six or more sequential network round-trips per question.
+* Retrieved documents and their metadata travelled as two parallel lists that
+  were filtered independently.
+"""
+
+from __future__ import annotations
+
 import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence
+
+from services.evaluator_service import (
+    AMBIGUOUS,
+    CORRECT,
+    INCORRECT,
+    EvaluatorService,
+)
+from services.llm_service import NO_ANSWER, LLMService, format_context
+from services.pasal_service import PasalAPIError, PasalService
+from services.pipeline_service import HybridRAGPipeline
+from services.rag_service import RetrievalResult
 
 logger = logging.getLogger(__name__)
 
-class AppPipeline:
-    def __init__(self):
-        self.speech_service = SpeechService()
-        self.rag_pipeline = DenseRAGService()
-        self.chunk_service = ChunkService()
-        self.llm_service = LLMService(max_history_size=5)
-        self.evaluator_service = EvaluatorService()
-        self.pasal_service = PasalService()
-        
-    def process_query(self, query):
-        query = query.strip()
-        logger.info(f"Processing query: {query}")
-        if not query:
-            return {
-                "answer": "Please provide a valid query.",
-                "source_documents": []
-            }
 
-        self._ensure_populated(query)
+@dataclass
+class QueryResult:
+    answer: str
+    source_documents: List[str] = field(default_factory=list)
+    sources: List[Dict[str, Any]] = field(default_factory=list)
+    decision: str = INCORRECT
+    keywords: List[str] = field(default_factory=list)
+    elapsed_ms: int = 0
 
-        logger.info("Extracting keywords...")
-        keywords = self.llm_service.get_keyword_from_query(query)
-        logger.info(f"Extracted keywords: {keywords}")
-        
-        for kw in keywords:
-            self._ensure_populated(kw)
-
-        try:
-            retrieved_docs, retrieved_metas = self.rag_pipeline.retrieve(query, keyword=keywords)
-        except Exception as e:
-            logger.error(f"Retrieval failed: {e}, attempting populate + retry...")
-            self._populate_from_pasal(query, keywords)
-            try:
-                retrieved_docs, retrieved_metas = self.rag_pipeline.retrieve(query, keyword=keywords)
-            except Exception as e2:
-                logger.error(f"Retrieval failed again after populate: {e2}")
-                retrieved_docs, retrieved_metas = [], []
-
-        try:
-            decision = self.evaluator_service.evaluate(query, retrieved_docs, retrieved_metas)
-        except Exception as e:
-            logger.error(f"Evaluator failed: {e}")
-            decision = "incorrect"
-        logger.info(f"Evaluator decision: {decision}")
-
-        pasal_info = None
-
-        if decision == "correct" and retrieved_docs:
-            try:
-                response = self.llm_service.generate_answer_with_context(
-                    query,
-                    "\n\n---\n\n".join(retrieved_docs),
-                    retrieved_metas
-                )
-            except Exception as e:
-                logger.error(f"LLM answer generation failed: {e}")
-                decision = "incorrect"
-
-        if decision in ("ambiguous", "incorrect") or not retrieved_docs:
-            pasal_info = self._populate_from_pasal(query, keywords)
-
-            if pasal_info:
-                try:
-                    response = self.llm_service.generate_answer_with_context(query, pasal_info, [])
-                except Exception as e:
-                    logger.error(f"LLM answer generation from Pasal info failed: {e}")
-                    response = "Sorry, I couldn't generate an answer at this time."
-            else:
-                response = "Sorry, I couldn't find relevant information for your query."
-
+    def to_dict(self) -> Dict[str, Any]:
         return {
-            "answer": response,
-            "source_documents": retrieved_docs if decision == "correct" else ([pasal_info] if pasal_info else [])
+            "answer": self.answer,
+            "source_documents": self.source_documents,
+            "sources": self.sources,
+            "decision": self.decision,
+            "keywords": self.keywords,
+            "elapsed_ms": self.elapsed_ms,
         }
 
 
-    def _ensure_populated(self, query: str):
-        """Check collection size and populate if empty."""
+class AppPipeline:
+    def __init__(
+        self,
+        retrieval: Optional[HybridRAGPipeline] = None,
+        llm_service: Optional[LLMService] = None,
+        evaluator_service: Optional[EvaluatorService] = None,
+        pasal_service: Optional[PasalService] = None,
+        speech_service: Optional[Any] = None,
+        live_fallback: Optional[bool] = None,
+    ):
+        from core.config import get_settings
+
+        settings = get_settings()
+        self.settings = settings
+        self.evaluator_service = evaluator_service or EvaluatorService()
+        self.retrieval = retrieval or HybridRAGPipeline(evaluator=self.evaluator_service)
+        self.llm_service = llm_service or LLMService()
+        self.pasal_service = pasal_service if pasal_service is not None else PasalService()
+        self._speech_service = speech_service
+        self.live_fallback = (
+            settings.PASAL_LIVE_FALLBACK if live_fallback is None else live_fallback
+        )
+        # Terms already fetched from the live API this process, so a repeated
+        # question does not re-hit a throttled endpoint.
+        self._fetched_terms: set[str] = set()
+
+    @property
+    def speech_service(self) -> Any:
+        if self._speech_service is None:
+            from services.speech_service import SpeechService
+
+            self._speech_service = SpeechService()
+        return self._speech_service
+
+    # -- main entry point ---------------------------------------------------
+
+    def process_query(self, query: str) -> Dict[str, Any]:
+        started = time.perf_counter()
+        query = (query or "").strip()
+
+        if not query:
+            return QueryResult(
+                answer="Silakan ajukan pertanyaan hukum Anda.", decision=INCORRECT
+            ).to_dict()
+
+        logger.info("processing query: %s", query)
+        keywords = self.llm_service.get_keyword_from_query(query)
+        logger.info("keywords: %s", keywords)
+
+        results = self._retrieve(query, keywords)
+        evaluation = self._evaluate(query, results)
+
+        # CRAG correction: the corpus did not confidently answer, so top it up
+        # from the live API and retry once.
+        if evaluation.decision != CORRECT and self._should_try_live(query, keywords):
+            fetched = self._populate_from_pasal(query, keywords)
+            if fetched:
+                logger.info("re-retrieving after ingesting %d live snippets", fetched)
+                results = self._retrieve(query, keywords)
+                evaluation = self._evaluate(query, results)
+
+        if not evaluation.results:
+            return QueryResult(
+                answer=NO_ANSWER,
+                decision=evaluation.decision,
+                keywords=keywords,
+                elapsed_ms=self._ms(started),
+            ).to_dict()
+
+        results = evaluation.results
+        if evaluation.decision == AMBIGUOUS:
+            # Weak evidence: strip the irrelevant sentences before generating,
+            # keeping each chunk's citation intact.
+            results = self._refine(query, results)
+        context = format_context(results)
+
+        answer = self.llm_service.generate_answer_with_context(query, context)
+
+        return QueryResult(
+            answer=answer,
+            source_documents=[r.document for r in results],
+            sources=[self._source_dict(r) for r in results],
+            decision=evaluation.decision,
+            keywords=keywords,
+            elapsed_ms=self._ms(started),
+        ).to_dict()
+
+    # -- steps --------------------------------------------------------------
+
+    def _retrieve(self, query: str, keywords: Sequence[str]) -> List[RetrievalResult]:
         try:
-            count = self.rag_pipeline.chroma_client.get_collection_count()
-            logger.info(f"Current collection count: {count}")
-            
+            # Reranking happens inside _evaluate, which scores with the same
+            # cross-encoder; doing it twice would double the cost for nothing.
+            return self.retrieval.retrieve(query, keywords=keywords, rerank=False)
+        except Exception as exc:
+            logger.error("retrieval failed: %s", exc, exc_info=True)
+            return []
 
-            if count == 0:
-                logger.info("Collection is empty, populating from Pasal...")
-                self._populate_from_pasal(query)
-        except Exception as e:
-            logger.error(f"Failed to check/populate collection: {e}")
+    def _evaluate(self, query: str, results: Sequence[RetrievalResult]):
+        from services.evaluator_service import Evaluation
 
+        try:
+            return self.evaluator_service.evaluate(query, results)
+        except Exception as exc:
+            logger.error("evaluator failed: %s", exc, exc_info=True)
+            # Degrade to "use what we retrieved" rather than discarding it.
+            return Evaluation(
+                decision=AMBIGUOUS if results else INCORRECT,
+                results=list(results)[: self.settings.TOP_K],
+            )
 
-    def _populate_from_pasal(self, query: str, keywords: list = None) -> str | None:
-        """
-        Fetch from Pasal, populate the RAG collection, and return
-        a flat string of pasal_info for immediate LLM use.
-        Returns None if everything fails.
-        """
-        search_terms = [query]
+    def _refine(
+        self, query: str, results: Sequence[RetrievalResult]
+    ) -> List[RetrievalResult]:
+        try:
+            return self.evaluator_service.refine_results(query, results)
+        except Exception as exc:
+            logger.warning("knowledge refinement skipped: %s", exc)
+            return list(results)
 
-        if keywords:
-            search_terms += keywords
+    @staticmethod
+    def _source_dict(result: RetrievalResult) -> Dict[str, Any]:
+        meta = result.metadata
+        return {
+            "title": meta.get("title"),
+            "type": meta.get("type"),
+            "number": meta.get("number"),
+            "year": meta.get("year"),
+            "status": meta.get("status"),
+            "frbr_uri": meta.get("frbr_uri"),
+            "citation": result.citation(),
+            "score": round(float(result.score), 4),
+            "retriever": result.source,
+            "excerpt": result.document[:280],
+        }
 
-        pasal_info_parts = []
-        populated = False
+    @staticmethod
+    def _ms(started: float) -> int:
+        return int((time.perf_counter() - started) * 1000)
 
-        for term in search_terms:
+    # -- live corpus top-up -------------------------------------------------
+
+    def _should_try_live(self, query: str, keywords: Sequence[str]) -> bool:
+        if not self.live_fallback:
+            return False
+        if self.pasal_service is None or not self.pasal_service.is_configured():
+            return False
+        return bool(set(self._search_terms(query, keywords)) - self._fetched_terms)
+
+    @staticmethod
+    def _search_terms(query: str, keywords: Optional[Sequence[str]]) -> List[str]:
+        terms = [query.strip()]
+        for kw in keywords or []:
+            kw = str(kw).strip()
+            if kw and kw.lower() not in {t.lower() for t in terms}:
+                terms.append(kw)
+        # Cap the fan-out: each term is a throttled network round-trip.
+        return terms[:4]
+
+    def _populate_from_pasal(
+        self, query: str, keywords: Optional[Sequence[str]] = None
+    ) -> int:
+        """Fetch from pasal.id into the vector store. Returns snippets ingested."""
+        if self.pasal_service is None or not self.pasal_service.is_configured():
+            return 0
+
+        ingested = 0
+        for term in self._search_terms(query, keywords):
+            if term in self._fetched_terms:
+                continue
+            self._fetched_terms.add(term)
             try:
-                logger.info(f"Fetching Pasal data for term: '{term}'")
-                pasal_response = self.pasal_service.search_pasal(term)
+                response = self.pasal_service.search_pasal(term)
+                snippets, metadatas = self.pasal_service._get_snippets_and_metadata(
+                    response
+                )
+                if not snippets:
+                    continue
+                written = self.retrieval.index_documents(snippets, metadatas)
+                ingested += written
+                logger.info("ingested %d snippets for term '%s'", written, term)
+            except PasalAPIError as exc:
+                logger.warning("pasal lookup failed for '%s': %s", term, exc)
+            except Exception as exc:
+                logger.error("ingest failed for '%s': %s", term, exc, exc_info=True)
 
-                snippets, metadatas = self.pasal_service._get_snippets_and_metadata(pasal_response)
+        return ingested
 
-                if snippets:
-                    self.rag_pipeline.populate(documents=snippets, metadatas=metadatas)
-                    pasal_info_parts.extend(snippets)
-                    populated = True
-                    logger.info(f"Populated {len(snippets)} snippets for term: '{term}'")
+    # -- health -------------------------------------------------------------
 
-            except Exception as e:
-                logger.error(f"Pasal populate failed for term '{term}': {e}")
-                continue  # try next term
-
-        if not populated:
-            logger.warning("All Pasal populate attempts failed.")
-            return None
-
-        return "\n\n---\n\n".join(pasal_info_parts)
-
+    def health(self) -> Dict[str, Any]:
+        try:
+            count = self.retrieval.document_count()
+        except Exception as exc:
+            return {"vector_store": "unreachable", "error": str(exc), "documents": 0}
+        return {
+            "vector_store": "ok" if count > 0 else "empty",
+            "documents": count,
+            "embedding_model": self.settings.DENSE_EMBEDDING_MODEL,
+            "llm_model": self.settings.LLM_MODEL,
+            "reranker_model": self.settings.RERANKER_MODEL,
+            "pasal_api": "configured"
+            if self.pasal_service and self.pasal_service.is_configured()
+            else "disabled",
+        }

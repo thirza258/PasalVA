@@ -1,36 +1,118 @@
-services:
+# Infrastructure only:      docker compose up -d postgres chromadb ollama
+# Whole stack:              docker compose --profile app up -d --build
+#
+# The app services live behind a profile so the common development loop (run
+# the backend with `uvicorn --reload`, the frontend with `npm run dev`) still
+# works with a plain `docker compose up -d`.
 
+services:
   postgres:
     image: postgres:16-alpine
     container_name: pasal-postgres
     environment:
-      POSTGRES_USER: pasal_user
-      POSTGRES_PASSWORD: pasal_password
-      POSTGRES_DB: pasal_db
+      POSTGRES_USER: ${DB_USER:-pasal_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-pasal_password}
+      POSTGRES_DB: ${DB_NAME:-pasal_db}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-pasal_user} -d ${DB_NAME:-pasal_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   chromadb:
     image: chromadb/chroma:latest
-    container_name: chromadb-pasal
+    container_name: pasal-chromadb
     ports:
       - "8011:8000"
     volumes:
-      - ./chroma_data:/data
+      # A named volume, not ./chroma_data. The bind mount was declared under
+      # `volumes:` as well, so Compose created an orphan named volume that
+      # nothing used while the data actually went to the host directory.
+      - chroma_data:/data
     environment:
       - IS_PERSISTENT=TRUE
       - PERSIST_DIRECTORY=/data
+      - ANONYMIZED_TELEMETRY=FALSE
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8000/api/v2/heartbeat || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: pasal-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    # For GPU, uncomment and install the NVIDIA container toolkit:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  backend:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: pasal-backend
+    ports:
+      - "8000:8000"
+    environment:
+      # Service names, not localhost — ChromaService used to hardcode
+      # localhost:8011, which can never resolve from inside a container.
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: "8000"
+      LLM_BASE_URL: http://ollama:11434
+      DB_HOST: postgres
+      PASAL_API_KEY: ${PASAL_API_KEY:-}
+      DENSE_EMBEDDING_MODEL: ${DENSE_EMBEDDING_MODEL:-bge-m3}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      LLM_MODEL: ${LLM_MODEL:-gemma3:1b}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
+    volumes:
+      # Whisper, VITS and the reranker are downloaded on first use; keep them.
+      - hf_models:/models
+    depends_on:
+      chromadb:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+
+  frontend:
+    profiles: ["app"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: pasal-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
 
 volumes:
-  chroma_data:
   postgres_data:
+  chroma_data:
+  ollama_models:
+  hf_models:
