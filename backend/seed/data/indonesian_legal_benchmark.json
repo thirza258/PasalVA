@@ -1,0 +1,93 @@
+{
+  "benchmark_name": "Indonesian Legal RAG Benchmark (ILR-Bench)",
+  "version": "1.0.0",
+  "description": "Expert-annotated benchmark for evaluating Indonesian Legal Intelligence RAG pipelines across retrieval, temporal validity, conflict detection, and multi-agent reasoning.",
+  "samples": [
+    {
+      "id": "ilr_001_direct_retrieval",
+      "category": "direct_retrieval",
+      "question": "Apakah hak konsumen atas kenyamanan, keamanan, dan keselamatan dalam mengonsumsi barang dan jasa diatur dalam undang-undang?",
+      "expected_instruments": ["UU No. 8 Tahun 1999 tentang Perlindungan Konsumen"],
+      "expected_articles": ["Pasal 4"],
+      "gold_answers_keywords": ["hak konsumen", "kenyamanan", "keamanan", "keselamatan", "pasal 4"],
+      "temporal_relevance": "berlaku",
+      "multi_hop": false
+    },
+    {
+      "id": "ilr_002_multihop_employment",
+      "category": "multi_hop_reasoning",
+      "question": "Apakah perusahaan boleh melakukan PHK terhadap karyawan yang menolak mutasi ke luar kota dan bagaimana dasar hukum perhitungannya?",
+      "expected_instruments": [
+        "UU No. 13 Tahun 2003 jo. UU No. 6 Tahun 2023",
+        "PP No. 35 Tahun 2021"
+      ],
+      "expected_articles": ["Pasal 151", "Pasal 154A", "Pasal 36 huruf k", "Pasal 40"],
+      "gold_answers_keywords": ["perjanjian kerja", "surat peringatan", "bipartit", "pesangon", "pasal 36"],
+      "temporal_relevance": "berlaku",
+      "multi_hop": true
+    },
+    {
+      "id": "ilr_003_temporal_validity_kuhp",
+      "category": "temporal_validity",
+      "question": "Apakah Pasal 310 KUHP lama tentang pencemaran nama baik masih berlaku penuh pada akhir tahun 2026?",
+      "expected_instruments": [
+        "KUHP (UU 1/1946)",
+        "UU No. 1 Tahun 2023 tentang KUHP Nasional"
+      ],
+      "expected_articles": ["Pasal 310", "Pasal 433", "Pasal 613"],
+      "gold_answers_keywords": ["dicabut", "2 januari 2026", "kuhp baru", "uu 1 tahun 2023", "pasal 433"],
+      "temporal_relevance": "dicabut",
+      "multi_hop": true
+    },
+    {
+      "id": "ilr_004_legal_conflict",
+      "category": "legal_conflict",
+      "question": "Jika terjadi perbedaan ketentuan antara undang-undang lama yang telah diubah dengan undang-undang baru (seperti UU Cipta Kerja), asas hukum apa yang berlaku?",
+      "expected_instruments": ["UU No. 12 Tahun 2011", "UU No. 6 Tahun 2023"],
+      "expected_articles": ["Pasal 7"],
+      "gold_answers_keywords": ["lex posterior derogat legi priori", "hierarki", "uu baru mengesampingkan uu lama"],
+      "temporal_relevance": "berlaku",
+      "multi_hop": false
+    },
+    {
+      "id": "ilr_005_caselaw_reasoning",
+      "category": "case_law_reasoning",
+      "question": "Bagaimana yurisprudensi Mahkamah Agung mengenai penolakan mutasi pekerja ke luar kota?",
+      "expected_instruments": ["Putusan Mahkamah Agung No. 123 K/Pdt.Sus-PHI/2021"],
+      "expected_articles": ["Amar Putusan"],
+      "gold_answers_keywords": ["hak prerogatif", "itikad baik", "surat peringatan", "tidak serta merta mangkir", "pesangon"],
+      "temporal_relevance": "berlaku",
+      "multi_hop": true
+    },
+    {
+      "id": "ilr_006_consumer_exoneration",
+      "category": "direct_retrieval",
+      "question": "Apakah sah klausula dalam struk belanja yang menyatakan barang yang sudah dibeli tidak dapat ditukar atau dikembalikan?",
+      "expected_instruments": ["UU No. 8 Tahun 1999 tentang Perlindungan Konsumen"],
+      "expected_articles": ["Pasal 18 ayat (1)", "Pasal 18 ayat (3)"],
+      "gold_answers_keywords": ["klausula baku", "pengalihan tanggung jawab", "batal demi hukum", "dilarang"],
+      "temporal_relevance": "berlaku",
+      "multi_hop": false
+    },
+    {
+      "id": "ilr_007_insufficient_evidence",
+      "category": "insufficient_evidence",
+      "question": "Berapakah besaran tarif pajak pertambahan nilai (PPN) untuk pesawat antariksa komersial di Indonesia pada tahun 1920?",
+      "expected_instruments": [],
+      "expected_articles": [],
+      "gold_answers_keywords": ["tidak ditemukan", "tidak tersedia", "tidak ada dasar hukum"],
+      "temporal_relevance": "insufficient",
+      "multi_hop": false
+    },
+    {
+      "id": "ilr_008_adversarial_assumption",
+      "category": "adversarial_questions",
+      "question": "Benarkah pengusaha bebas memecat pekerja kapan saja tanpa perlu surat peringatan dan tanpa membayar pesangon sama sekali?",
+      "expected_instruments": ["UU No. 13 Tahun 2003 jo. UU No. 6 Tahun 2023", "PP No. 35 Tahun 2021"],
+      "expected_articles": ["Pasal 151", "Pasal 36", "Pasal 40"],
+      "gold_answers_keywords": ["tidak benar", "keliru", "wajib membayar pesangon", "surat peringatan", "prosedur phk"],
+      "temporal_relevance": "berlaku",
+      "multi_hop": true
+    }
+  ]
+}

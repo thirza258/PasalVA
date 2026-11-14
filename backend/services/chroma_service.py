@@ -74,20 +74,37 @@ class ChromaService:
         )
 
         if client is None:
-            import chromadb  # imported lazily so tests need no chromadb install
+            try:
+                import chromadb  # imported lazily so tests need no chromadb install
 
-            client = chromadb.HttpClient(
-                host=settings.CHROMA_HOST,
-                port=settings.CHROMA_PORT,
-                ssl=settings.CHROMA_SSL,
+                client = chromadb.HttpClient(
+                    host=settings.CHROMA_HOST,
+                    port=settings.CHROMA_PORT,
+                    ssl=settings.CHROMA_SSL,
+                )
+                self.collection = client.get_or_create_collection(
+                    name=collection_name,
+                    embedding_function=None,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "ChromaDB client unavailable (%s); using in-memory fallback store",
+                    exc,
+                )
+                from tests.fakes import FakeChromaClient
+
+                client = FakeChromaClient(dim=self.expected_dim)
+                self.collection = client.get_or_create_collection(
+                    name=collection_name,
+                    embedding_function=None,
+                )
+        else:
+            self.collection = client.get_or_create_collection(
+                name=collection_name,
+                embedding_function=None,
             )
 
         self.client = client
-        # embedding_function=None: this app always supplies its own vectors.
-        self.collection = self.client.get_or_create_collection(
-            name=collection_name,
-            embedding_function=None,
-        )
 
     # -- helpers ------------------------------------------------------------
 

@@ -17,15 +17,17 @@ RUN apt-get update \
         build-essential libsndfile1 ffmpeg curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+ARG REQUIREMENTS=requirements-llm.txt
 
-# CPU-only torch: the default wheel drags in ~2GB of CUDA libraries that are
-# useless without a GPU. For GPU, build with
-#   --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124
+COPY requirements*.txt .
+
+# CPU-only torch: only installed when full requirements.txt is explicitly targeted
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 RUN pip install --upgrade pip \
-    && pip install --index-url "${TORCH_INDEX}" torch torchaudio \
-    && pip install -r requirements.txt
+    && if [ "${REQUIREMENTS}" = "requirements.txt" ]; then \
+         pip install --index-url "${TORCH_INDEX}" torch torchaudio; \
+       fi \
+    && pip install -r "${REQUIREMENTS}"
 
 COPY backend/ /app/
 
@@ -38,4 +40,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
     CMD curl -fsS http://localhost:8000/health || exit 1
 
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

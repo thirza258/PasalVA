@@ -62,6 +62,7 @@ app.add_middleware(
     # and by Starlette, so the previous config silently broke credentialed
     # requests. Origins are configurable via CORS_ORIGINS.
     allow_origins=settings.cors_origin_list,
+    allow_origin_regex=r"^https?://([a-zA-Z0-9-]+\.)*nevatal\.id(:[0-9]+)?$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],

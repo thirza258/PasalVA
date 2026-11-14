@@ -58,3 +58,65 @@ export async function synthesizeSpeech(text, { signal } = {}) {
   if (!response.ok) throw new Error(await readError(response));
   return response.blob();
 }
+
+/** POST legal question for full multi-agent analysis. */
+export async function analyzeLegalQuestion(query, { asOfDate, history, signal } = {}) {
+  const response = await fetch(apiUrl("/legal/analyze"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, as_of_date: asOfDate, history }),
+    signal,
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+/** POST legal question to get research plan and issue breakdown. */
+export async function planLegalResearch(query, { signal } = {}) {
+  const response = await fetch(apiUrl("/legal/plan"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+    signal,
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+/** GET legal knowledge graph nodes, edges, and statistics. */
+export async function getLegalKnowledgeGraph({ signal } = {}) {
+  const response = await fetch(apiUrl("/legal/graph"), { signal });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+/** GET hierarchical legal documents and provisions. */
+export async function getHierarchicalDocuments({ signal } = {}) {
+  const response = await fetch(apiUrl("/legal/documents"), { signal });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+/** POST case scenario or contract clause for compliance check. */
+export async function checkCompliance(scenarioText, { signal } = {}) {
+  const response = await fetch(apiUrl("/legal/compliance"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scenario_text: scenarioText }),
+    signal,
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+/** POST to run Indonesian Legal RAG Benchmark. */
+export async function runLegalBenchmark(maxSamples = null, { signal } = {}) {
+  const response = await fetch(apiUrl("/legal/benchmark/run"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ max_samples: maxSamples }),
+    signal,
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}

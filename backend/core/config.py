@@ -76,7 +76,8 @@ class Settings(BaseSettings):
     strip_threshold: float = 0.25
 
     # --- LLM ----------------------------------------------------------------
-    LLM_MODEL: str = "gemma3:1b"
+    LLM_PROVIDER: Literal["openrouter", "ollama", "mock"] = "openrouter"
+    LLM_MODEL: str = "meta-llama/llama-3.3-70b-instruct:free"
     LLM_BASE_URL: str = "http://127.0.0.1:11434"
     LLM_TEMPERATURE: float = 0.2
     LLM_NUM_CTX: int = 4096
@@ -84,6 +85,24 @@ class Settings(BaseSettings):
     # Pulling a multi-GB model as a side effect of constructing a service is a
     # surprising, slow, failure-prone thing to do. Off by default.
     LLM_AUTO_PULL: bool = False
+
+    # --- OpenRouter Orchestrator --------------------------------------------
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    # Default free model from OpenRouter for legal intelligence orchestration
+    OPENROUTER_MODEL: str = "meta-llama/llama-3.3-70b-instruct:free"
+    OPENROUTER_PLANNER_MODEL: str = ""
+    OPENROUTER_RESEARCHER_MODEL: str = ""
+    OPENROUTER_AUDITOR_MODEL: str = ""
+    OPENROUTER_ADJUDICATOR_MODEL: str = ""
+    OPENROUTER_TIMEOUT: int = 45
+    OPENROUTER_MAX_RETRIES: int = 3
+
+    # --- Legal Intelligence & Multi-Agent -----------------------------------
+    ENABLE_MULTI_AGENT: bool = True
+    ENABLE_GRAPH_RETRIEVAL: bool = True
+    ENABLE_HIERARCHICAL_RETRIEVAL: bool = True
+    LEGAL_BENCHMARK_PATH: str = "backend/seed/data/indonesian_legal_benchmark.json"
 
     # --- Speech -------------------------------------------------------------
     TTS_MODEL: str = "facebook/mms-tts-ind"
@@ -110,7 +129,20 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP: int = 150
 
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    CORS_ORIGINS: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:5190,http://127.0.0.1:5190,"
+        "http://0.0.0.0:5190,http://localhost:8050,"
+        "https://law.nevatal.id,http://law.nevatal.id"
+    )
+    ALLOWED_HOSTS: str = (
+        "law.nevatal.id,*.nevatal.id,localhost,127.0.0.1,0.0.0.0,backend,frontend"
+    )
+    CSRF_TRUSTED_ORIGINS: str = (
+        "https://law.nevatal.id,http://law.nevatal.id,"
+        "http://localhost:5190,http://127.0.0.1:5190,"
+        "http://localhost:5173,http://127.0.0.1:5173"
+    )
 
     @field_validator("upper_threshold", "lower_threshold", "strip_threshold")
     @classmethod
@@ -121,7 +153,16 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        for o in self.CSRF_TRUSTED_ORIGINS.split(","):
+            cleaned = o.strip()
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+        return origins
+
+    @property
+    def allowed_hosts_list(self) -> list[str]:
+        return [h.strip() for h in self.ALLOWED_HOSTS.split(",") if h.strip()]
 
     @property
     def DATABASE_CONFIG(self) -> dict:

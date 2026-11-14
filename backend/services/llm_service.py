@@ -87,16 +87,32 @@ class LLMService:
             logger.error("ollama pull failed: %s", exc)
 
     def _initialize_model(self) -> Any:
-        from langchain_ollama import ChatOllama
+        provider = getattr(self.settings, "LLM_PROVIDER", "openrouter")
+        if provider == "openrouter":
+            from services.openrouter_client import OpenRouterChatAdapter, OpenRouterClient
 
-        self._download_model_if_needed()
-        logger.info("connecting to Ollama model '%s' at %s", self.model_name, self.base_url)
-        return ChatOllama(
-            model=self.model_name,
-            base_url=self.base_url,
-            temperature=self.settings.LLM_TEMPERATURE,
-            num_ctx=self.settings.LLM_NUM_CTX,
-        )
+            logger.info("orchestrating with OpenRouter model '%s'", self.settings.OPENROUTER_MODEL)
+            return OpenRouterChatAdapter(
+                client=OpenRouterClient(),
+                model=self.settings.OPENROUTER_MODEL,
+            )
+
+        try:
+            from langchain_ollama import ChatOllama
+
+            self._download_model_if_needed()
+            logger.info("connecting to Ollama model '%s' at %s", self.model_name, self.base_url)
+            return ChatOllama(
+                model=self.model_name,
+                base_url=self.base_url,
+                temperature=self.settings.LLM_TEMPERATURE,
+                num_ctx=self.settings.LLM_NUM_CTX,
+            )
+        except ImportError:
+            from services.openrouter_client import OpenRouterChatAdapter, OpenRouterClient
+
+            logger.info("langchain-ollama not available; defaulting to OpenRouter orchestrator")
+            return OpenRouterChatAdapter(client=OpenRouterClient())
 
     @property
     def model(self) -> Any:

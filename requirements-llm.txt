@@ -1,0 +1,11 @@
+# PasalVA LLM-Only runtime dependencies (No local neural models / torch)
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pydantic>=2.7,<3.0
+pydantic-settings>=2.3
+python-dotenv>=1.0
+requests>=2.32
+rank-bm25>=0.2.2
+langchain-text-splitters>=0.2
+langchain-core>=0.3
