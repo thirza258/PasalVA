@@ -14,7 +14,7 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential libsndfile1 ffmpeg curl \
+        build-essential libsndfile1 ffmpeg curl gosu \
     && rm -rf /var/lib/apt/lists/*
 
 ARG REQUIREMENTS=requirements-llm.txt
@@ -30,10 +30,15 @@ RUN pip install --upgrade pip \
     && pip install -r "${REQUIREMENTS}"
 
 COPY backend/ /app/
+COPY backend/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN useradd --create-home --uid 1000 pasal \
-    && mkdir -p /models && chown -R pasal:pasal /app /models
-USER pasal
+    && mkdir -p /app/data /models \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh \
+    && chown -R pasal:pasal /app /models
+# The entrypoint starts as root only to fix named-volume ownership, then drops
+# to the unprivileged `pasal` user via gosu.
+ENTRYPOINT ["docker-entrypoint.sh"]
 
 EXPOSE 8000
 
