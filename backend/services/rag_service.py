@@ -196,7 +196,26 @@ class SparseRAGService:
         self._indexed_count = -1
 
     def _tokenize(self, text: str) -> List[str]:
-        return tokenize_for_bm25(text, stopwords=INDONESIAN_STOPWORDS)
+        """Index legal phrases whole and retain ordinary BM25 tokens.
+
+        Standard splitting alone destroys ``Pasal 28 ayat (2)`` and ``jo.``;
+        preserving those expressions is what makes exact statutory lookup work.
+        """
+        from services.legal_tokenizer import legal_tokenize
+
+        legal_tokens = legal_tokenize(text, stopwords=INDONESIAN_STOPWORDS)
+        general_tokens = tokenize_for_bm25(
+            text, stopwords=INDONESIAN_STOPWORDS
+        )
+        # Order is stable and duplicates are removed; the phrase tokens come
+        # first so they still contribute to BM25 as separate terms.
+        seen: set[str] = set()
+        merged: List[str] = []
+        for token in legal_tokens + general_tokens:
+            if token not in seen:
+                seen.add(token)
+                merged.append(token)
+        return merged
 
     def _build(self, documents: Sequence[str], metadatas: Sequence[Dict]) -> None:
         from rank_bm25 import BM25Okapi  # lazy: keeps import cost off startup

@@ -1,69 +1,256 @@
-import React, { useState } from "react";
-import Navbar from "./component/LegalIntelligence/Navbar";
-import LegalAssistantTab from "./component/LegalIntelligence/LegalAssistantTab";
-import DocumentExplorerTab from "./component/LegalIntelligence/DocumentExplorerTab";
-import KnowledgeGraphTab from "./component/LegalIntelligence/KnowledgeGraphTab";
-import ComplianceTab from "./component/LegalIntelligence/ComplianceTab";
-import BenchmarkTab from "./component/LegalIntelligence/BenchmarkTab";
-import PasalChatbot from "./component/Chatbot/PasalChatbot";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Sidebar from "./components/layout/Sidebar";
+import { PRIMARY_NAV } from "./components/layout/navigation";
+import TopBar from "./components/layout/TopBar";
+import VoicePanel from "./components/layout/VoicePanel";
+import Icon from "./components/ui/Icon";
+import { ToastProvider } from "./components/ui/Toast";
+import { useAsyncData } from "./hooks/useAsyncData";
+import { useLocalStorageState } from "./hooks/useLocalStorageState";
+import { getReadiness } from "./lib/api";
+import OverviewPage from "./pages/OverviewPage";
+import ResearchPage from "./pages/ResearchPage";
+import DocumentsPage from "./pages/DocumentsPage";
+import GraphPage from "./pages/GraphPage";
+import CompliancePage from "./pages/CompliancePage";
+import HistoryPage from "./pages/HistoryPage";
+import BenchmarkPage from "./pages/BenchmarkPage";
+import DataSourcesPage from "./pages/DataSourcesPage";
+import MonitoringPage from "./pages/MonitoringPage";
+import ModelsPage from "./pages/ModelsPage";
+import SettingsPage from "./pages/SettingsPage";
+import DocumentationPage from "./pages/DocumentationPage";
 import "./App.css";
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState("assistant");
-  const [showLegacyVoiceModal, setShowLegacyVoiceModal] = useState(false);
+const DEFAULT_PREFERENCES = {
+  defaultDate: "",
+  defaultDepth: "standard",
+  defaultDomains: [],
+  showEvidencePanel: true,
+};
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-white">
-      {/* Top Navigation */}
-      <Navbar activeTab={activeTab} setActiveTab={setActiveTab} />
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6">
-        {activeTab === "assistant" && <LegalAssistantTab />}
-        {activeTab === "documents" && <DocumentExplorerTab />}
-        {activeTab === "graph" && <KnowledgeGraphTab />}
-        {activeTab === "compliance" && <ComplianceTab />}
-        {activeTab === "benchmark" && <BenchmarkTab />}
-      </main>
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
 
-      {/* Optional Legacy Voice Interface Floating Button */}
-      <div className="fixed bottom-4 right-4 z-20">
-        <button
-          onClick={() => setShowLegacyVoiceModal(!showLegacyVoiceModal)}
-          className="flex items-center gap-2 bg-slate-800/90 hover:bg-slate-700 text-slate-200 hover:text-white text-xs px-3.5 py-2 rounded-full border border-slate-700 shadow-xl backdrop-blur transition cursor-pointer"
-          title="Buka Antarmuka Suara Opsional"
-        >
-          <span>🎙️</span>
-          <span>{showLegacyVoiceModal ? "Tutup Suara" : "Mode Suara Aksesibilitas"}</span>
-        </button>
-      </div>
-
-      {/* Floating Voice Modal */}
-      {showLegacyVoiceModal && (
-        <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-4 shadow-2xl relative">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-3">
-              <span className="font-bold text-sm text-white flex items-center gap-2">
-                <span>🎙️</span> Voice Assistant (Opsional)
-              </span>
-              <button
-                onClick={() => setShowLegacyVoiceModal(false)}
-                className="text-slate-400 hover:text-white text-sm px-2 py-0.5 rounded-lg bg-slate-800"
-              >
-                ✕
-              </button>
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex min-h-[60vh] items-center justify-center p-6">
+          <div className="card max-w-lg p-6 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl" style={{ background: "var(--danger-soft)", color: "var(--danger)" }}>
+              <Icon name="alert" size={22} />
             </div>
-            <div className="h-[480px] overflow-hidden">
-              <PasalChatbot />
-            </div>
+            <h1 className="mt-3 text-base font-bold" style={{ color: "var(--ink)" }}>Terjadi kesalahan antarmuka</h1>
+            <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--muted)" }}>
+              {this.state.error?.message || "Komponen gagal dirender. Muat ulang halaman untuk mencoba lagi."}
+            </p>
+            <button type="button" className="btn btn-primary mt-4" onClick={() => window.location.reload()}>
+              <Icon name="refresh" size={14} /> Muat ulang
+            </button>
           </div>
         </div>
-      )}
+      );
+    }
+    return this.props.children;
+  }
+}
 
-      {/* Footer */}
-      <footer className="border-t border-slate-800 bg-slate-900/60 py-4 px-6 text-center text-xs text-slate-500">
-        PasalVA Indonesian Legal Intelligence System · Orchestrated via OpenRouter Free Tier & Hierarchical LawRAG
-      </footer>
+function AppContent() {
+  const [activePage, setActivePage] = useState("overview");
+  const [pageParams, setPageParams] = useState({});
+  const [theme, setTheme] = useLocalStorageState("pasalva.theme", null);
+  const [collapsed, setCollapsed] = useLocalStorageState("pasalva.sidebarCollapsed", false);
+  const [preferences, setPreferences] = useLocalStorageState("pasalva.preferences", DEFAULT_PREFERENCES);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+
+  const readiness = useAsyncData(() => getReadiness(), []);
+  const reloadReadiness = readiness.reload;
+  const health = useMemo(() => {
+    if (readiness.data) return readiness.data;
+    if (readiness.error) return { status: "degraded", components: {} };
+    return { status: "checking", components: {} };
+  }, [readiness.data, readiness.error]);
+
+  useEffect(() => {
+    const resolved =
+      theme === "dark" || theme === "light"
+        ? theme
+        : window.matchMedia?.("(prefers-color-scheme: dark)")?.matches
+          ? "dark"
+          : "light";
+    document.documentElement.classList.toggle("dark", resolved === "dark");
+    document.documentElement.dataset.theme = resolved;
+    if (theme !== resolved) setTheme(resolved);
+  }, [theme, setTheme]);
+
+  useEffect(() => {
+    const timer = setInterval(() => reloadReadiness(), 45000);
+    return () => clearInterval(timer);
+  }, [reloadReadiness]);
+
+  useEffect(() => {
+    const handler = (event) => {
+      if (event.key === "Escape") {
+        setVoiceOpen(false);
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  const navigate = useCallback((page, params = {}) => {
+    setActivePage(page);
+    setPageParams(params);
+    setMobileOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((current) => {
+      const resolved = current || (window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light");
+      return resolved === "dark" ? "light" : "dark";
+    });
+  }, [setTheme]);
+
+  const mergedPreferences = useMemo(
+    () => ({ ...DEFAULT_PREFERENCES, ...(preferences || {}) }),
+    [preferences],
+  );
+
+  const page = (() => {
+    switch (activePage) {
+      case "research":
+        return (
+          <ResearchPage
+            navigate={navigate}
+            initialQuery={pageParams.initialQuery}
+            initialSession={pageParams.initialSession}
+            settings={mergedPreferences}
+          />
+        );
+      case "documents":
+        return <DocumentsPage navigate={navigate} initialParams={pageParams} />;
+      case "graph":
+        return <GraphPage navigate={navigate} initialParams={pageParams} />;
+      case "compliance":
+        return <CompliancePage navigate={navigate} settings={mergedPreferences} />;
+      case "history":
+        return <HistoryPage navigate={navigate} />;
+      case "benchmark":
+        return <BenchmarkPage />;
+      case "sources":
+        return <DataSourcesPage />;
+      case "monitoring":
+        return <MonitoringPage />;
+      case "models":
+        return <ModelsPage />;
+      case "settings":
+        return (
+          <SettingsPage
+            theme={theme || "light"}
+            toggleTheme={toggleTheme}
+            preferences={mergedPreferences}
+            setPreferences={setPreferences}
+            collapsed={collapsed}
+            setCollapsed={setCollapsed}
+          />
+        );
+      case "documentation":
+        return <DocumentationPage />;
+      case "overview":
+      default:
+        return <OverviewPage navigate={navigate} />;
+    }
+  })();
+
+  return (
+    <div className="app-shell flex">
+      <Sidebar
+        activePage={activePage}
+        navigate={navigate}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        mobileOpen={mobileOpen}
+        closeMobile={() => setMobileOpen(false)}
+        health={health}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          activePage={activePage}
+          theme={theme || (document.documentElement.classList.contains("dark") ? "dark" : "light")}
+          toggleTheme={toggleTheme}
+          openMobile={() => {
+            setCollapsed(false);
+            setMobileOpen(true);
+          }}
+          openVoice={() => setVoiceOpen(true)}
+          health={health}
+        />
+
+        <main className="flex-1 px-4 pb-20 pt-5 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-[1500px]">
+            <AppErrorBoundary key={activePage}>{page}</AppErrorBoundary>
+          </div>
+        </main>
+
+        <footer className="border-t px-6 py-4 text-center text-[10px] no-print" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
+          PasalVA 2.0 · Indonesian Legal Intelligence · Evidence first, reasoning second, conclusions last · Bukan pengganti nasihat hukum profesional
+        </footer>
+      </div>
+
+      <VoicePanel
+        open={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+        onUseQuery={(query) => navigate("research", { initialQuery: query })}
+      />
+
+      {/* Mobile primary navigation. Keeps the workspace usable without
+          opening the full drawer for the most common destinations. */}
+      <nav
+        className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 hidden border-t px-1 py-1.5 backdrop-blur-lg md:hidden no-print"
+        style={{ background: "color-mix(in srgb, var(--surface) 94%, transparent)", borderColor: "var(--border)" }}
+        aria-label="Navigasi bawah"
+      >
+        {PRIMARY_NAV.slice(0, 5).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => navigate(item.id)}
+            className="flex flex-1 flex-col items-center gap-1 rounded-lg px-1 py-1.5"
+            style={{ color: activePage === item.id ? "var(--accent)" : "var(--muted)" }}
+          >
+            <Icon name={item.icon} size={17} />
+            <span className="text-[8px] font-semibold leading-tight">{item.label.split(" ")[0]}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setMobileOpen(true)}
+          className="flex flex-1 flex-col items-center gap-1 rounded-lg px-1 py-1.5"
+          style={{ color: "var(--muted)" }}
+        >
+          <Icon name="menu" size={17} />
+          <span className="text-[8px] font-semibold">Lainnya</span>
+        </button>
+      </nav>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AppContent />
+    </ToastProvider>
   );
 }

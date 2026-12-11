@@ -38,6 +38,14 @@ async def process_voice(
     speech: Any = Depends(get_speech_service),
 ):
     """Transcribe audio, answer it, and return the answer as speech."""
+    if audio.content_type and not (
+        audio.content_type.startswith("audio/")
+        or audio.content_type == "application/octet-stream"
+    ):
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported audio content type",
+        )
     content = await audio.read()
     if not content:
         raise HTTPException(status_code=400, detail="Empty audio upload")

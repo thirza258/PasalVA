@@ -4,8 +4,31 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PasalVA — Asisten Hukum Indonesia</title>
-    <meta name="description" content="Asisten hukum Indonesia berbasis suara dengan pencarian peraturan perundang-undangan." />
+    <meta name="theme-color" content="#0b1b2b" />
+    <title>PasalVA — Indonesian Legal Intelligence</title>
+    <meta
+      name="description"
+      content="Workspace riset hukum Indonesia: pencarian hierarkis, graf pengetahuan, audit temporal, inspektur bukti, dan validasi sitasi."
+    />
+    <script>
+      // Resolve the persisted/system theme before first paint to avoid a flash.
+      (function () {
+        try {
+          var stored = localStorage.getItem("pasalva.theme");
+          var theme = stored ? JSON.parse(stored) : null;
+          var resolved =
+            theme === "dark" || theme === "light"
+              ? theme
+              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.classList.toggle("dark", resolved === "dark");
+          document.documentElement.dataset.theme = resolved;
+        } catch (error) {
+          // Storage may be unavailable; the app still renders with defaults.
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

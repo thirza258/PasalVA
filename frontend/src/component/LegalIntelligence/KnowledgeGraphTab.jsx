@@ -15,7 +15,6 @@ export default function KnowledgeGraphTab() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedRelation, setSelectedRelation] = useState("ALL");
-  const [selectedNode, setSelectedNode] = useState(null);
 
   useEffect(() => {
     let ignore = false;
@@ -25,9 +24,6 @@ export default function KnowledgeGraphTab() {
         const data = await getLegalKnowledgeGraph();
         if (!ignore) {
           setGraphData(data);
-          if (data.nodes?.length > 0) {
-            setSelectedNode(data.nodes[0]);
-          }
         }
       } catch (err) {
         if (!ignore) setError(err.message || "Gagal memuat graf pengetahuan hukum.");

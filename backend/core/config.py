@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import field_validator
@@ -76,7 +77,7 @@ class Settings(BaseSettings):
     strip_threshold: float = 0.25
 
     # --- LLM ----------------------------------------------------------------
-    LLM_PROVIDER: Literal["openrouter", "ollama", "mock"] = "openrouter"
+    LLM_PROVIDER: Literal["openrouter", "ollama", "mock", "openai_compatible"] = "openrouter"
     LLM_MODEL: str = "meta-llama/llama-3.3-70b-instruct:free"
     LLM_BASE_URL: str = "http://127.0.0.1:11434"
     LLM_TEMPERATURE: float = 0.2
@@ -98,11 +99,76 @@ class Settings(BaseSettings):
     OPENROUTER_TIMEOUT: int = 45
     OPENROUTER_MAX_RETRIES: int = 3
 
+    # --- Generic OpenAI-compatible provider ---------------------------------
+    OPENAI_COMPATIBLE_API_KEY: str = ""
+    OPENAI_COMPATIBLE_BASE_URL: str = ""
+    OPENAI_COMPATIBLE_MODEL: str = ""
+
     # --- Legal Intelligence & Multi-Agent -----------------------------------
     ENABLE_MULTI_AGENT: bool = True
     ENABLE_GRAPH_RETRIEVAL: bool = True
     ENABLE_HIERARCHICAL_RETRIEVAL: bool = True
     LEGAL_BENCHMARK_PATH: str = "backend/seed/data/indonesian_legal_benchmark.json"
+
+    # --- Research pipeline budgets -----------------------------------------
+    # Research depth controls candidate fan-out, graph expansion and agent
+    # budgets. The API never lets a caller exceed these process-wide ceilings.
+    RESEARCH_MAX_QUERY_CHARS: int = 4000
+    RESEARCH_DEFAULT_DEPTH: Literal["quick", "standard", "comprehensive"] = "standard"
+    RESEARCH_QUICK_TOP_K: int = 4
+    RESEARCH_STANDARD_TOP_K: int = 8
+    RESEARCH_COMPREHENSIVE_TOP_K: int = 14
+    RESEARCH_MAX_SUBTASKS: int = 6
+    RESEARCH_PARALLELISM: int = 4
+    RESEARCH_STAGE_TIMEOUT_S: float = 45.0
+    RESEARCH_TOTAL_TIMEOUT_S: float = 120.0
+    RETRIEVAL_MAX_RETRIES: int = 2
+    GRAPH_EXPANSION_DEPTH: int = 2
+
+    # --- Fusion -------------------------------------------------------------
+    # ``rrf`` is the benchmarked baseline. ``weighted`` is available for
+    # experiments but must not be enabled without running ILR-Bench.
+    FUSION_MODE: Literal["rrf", "weighted"] = "rrf"
+    RRF_DENSE_WEIGHT: float = 1.0
+    RRF_SPARSE_WEIGHT: float = 1.0
+    RETRIEVAL_DENSE_CANDIDATES: int = 20
+    RETRIEVAL_SPARSE_CANDIDATES: int = 20
+
+    # --- Evidence assessment ------------------------------------------------
+    CRAG_SUFFICIENT_COVERAGE: float = 0.68
+    CRAG_MINIMUM_AUTHORITY: float = 0.50
+    CRAG_MIN_DIVERSITY: int = 2
+    CRAG_TEMPORAL_VALIDATION: bool = True
+    ENABLE_CORRECTIVE_RETRIEVAL: bool = True
+    MAX_CORRECTIVE_ATTEMPTS: int = 1
+
+    # --- Persistence / platform --------------------------------------------
+    DATA_DIR: str = "data"
+    INGESTION_DATA_DIR: str = "data/ingestion"
+    HISTORY_DATA_DIR: str = "data/history"
+    BENCHMARK_RUNS_DIR: str = "data/benchmark_runs"
+    BENCHMARK_REGRESSION_THRESHOLDS: str = (
+        "recall_at_k=0.05,mrr=0.05,citation_precision=0.05,"
+        "abstention_accuracy=0.05"
+    )
+    OBSERVABILITY_MAX_TRACES: int = 500
+    INGESTION_MAX_DOCUMENT_BYTES: int = 20 * 1024 * 1024
+    INGESTION_ALLOWED_HOSTS: str = (
+        "pasal.id,www.pasal.id,peraturan.go.id,www.peraturan.go.id,"
+        "peraturan.bpk.go.id,jdih.go.id,www.mahkamahagung.go.id,"
+        "putusan3.mahkamahagung.go.id,mkri.id,www.mkri.id"
+    )
+    INGESTION_USER_AGENT: str = "PasalVA-Ingestion/2.0 (+https://github.com/thirza258/PasalVA)"
+
+    # --- API / security -----------------------------------------------------
+    APP_ENV: Literal["development", "staging", "production", "test"] = "development"
+    ADMIN_API_KEY: str = ""
+    REQUIRE_ADMIN_AUTH: bool = True
+    RATE_LIMIT_PER_MINUTE: int = 120
+    RATE_LIMIT_ADMIN_PER_MINUTE: int = 30
+    MAX_REQUEST_BYTES: int = 2 * 1024 * 1024
+    REQUEST_ID_HEADER: str = "X-Request-ID"
+    TRUSTED_HOSTS_ENABLED: bool = True
 
     # --- Speech -------------------------------------------------------------
     TTS_MODEL: str = "facebook/mms-tts-ind"
@@ -136,7 +202,8 @@ class Settings(BaseSettings):
         "https://law.nevatal.id,http://law.nevatal.id"
     )
     ALLOWED_HOSTS: str = (
-        "law.nevatal.id,*.nevatal.id,localhost,127.0.0.1,0.0.0.0,backend,frontend"
+        "law.nevatal.id,*.nevatal.id,localhost,127.0.0.1,0.0.0.0,backend,"
+        "frontend,testserver"
     )
     CSRF_TRUSTED_ORIGINS: str = (
         "https://law.nevatal.id,http://law.nevatal.id,"
@@ -163,6 +230,43 @@ class Settings(BaseSettings):
     @property
     def allowed_hosts_list(self) -> list[str]:
         return [h.strip() for h in self.ALLOWED_HOSTS.split(",") if h.strip()]
+
+    @property
+    def ingestion_allowed_hosts(self) -> list[str]:
+        return [
+            h.strip().lower()
+            for h in self.INGESTION_ALLOWED_HOSTS.split(",")
+            if h.strip()
+        ]
+
+    @property
+    def benchmark_regression_thresholds(self) -> dict[str, float]:
+        thresholds: dict[str, float] = {}
+        for item in self.BENCHMARK_REGRESSION_THRESHOLDS.split(","):
+            if "=" not in item:
+                continue
+            key, _, value = item.partition("=")
+            try:
+                thresholds[key.strip()] = float(value)
+            except ValueError:
+                continue
+        return thresholds
+
+    @property
+    def data_root(self) -> Path:
+        return Path(self.DATA_DIR)
+
+    def data_path(self, configured: str) -> Path:
+        """Resolve a configured storage directory beneath ``DATA_DIR``.
+
+        Values are deliberately relative to the process working directory so
+        the default deployment writes into ``backend/data`` without requiring
+        an env override. Callers create the directory lazily.
+        """
+        path = Path(configured)
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        return path
 
     @property
     def DATABASE_CONFIG(self) -> dict:

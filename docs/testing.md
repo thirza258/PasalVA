@@ -6,7 +6,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-That is the whole setup. 323 tests run in about a second, with no torch,
+That is the whole setup. 404 tests run in a few seconds, with no torch,
 chromadb or ollama installed.
 
 ## Why it does not need torch
@@ -77,6 +77,7 @@ enforce the same invariants as the real services:
 | `test_tooling.py` | LangChain tool wrappers |
 | `test_integration_chroma.py` | the real ChromaDB server (`-m integration`) |
 | `test_heavy_models.py` | the real reranker (`-m heavy`) |
+| `test_platform_services.py` | stage contracts/fallbacks, temporal verification, citation validation, CRAG assessment, guardrails, ingestion versioning, history, admin auth and API surface |
 
 Tests that pin a specific past defect say so in their docstring, starting with
 "Regression:". Those are the ones worth reading first — each corresponds to a
@@ -85,11 +86,20 @@ bug that shipped.
 ## Markers
 
 ```bash
-pytest                  # 323 unit tests, no heavy deps
+pytest                  # 404 unit tests, no heavy deps
 pytest -m integration   # 9 tests against a live ChromaDB
 pytest -m heavy         # 4 tests against the real reranker
 pytest --cov=backend    # coverage
 ```
+
+The benchmark/regression tier can be run before deployment:
+
+```bash
+python backend/scripts/check_benchmark_regression.py
+```
+
+It persists each run with dataset/corpus/model/git metadata and exits non-zero
+when a critical metric regresses beyond its threshold.
 
 The integration tier is worth running at least once after any change to the
 write path:

@@ -88,6 +88,14 @@ def _reset_dependency_cache():
     from core.deps import reset_dependencies
 
     reset_dependencies()
+    # The rate limiter is a process-global, so a long suite would otherwise
+    # exhaust the per-client bucket and turn endpoint assertions into 429s.
+    try:
+        from server import rate_limiter
+
+        rate_limiter.reset()
+    except Exception:
+        pass
     yield
     reset_dependencies()
 

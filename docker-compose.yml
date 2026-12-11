@@ -31,7 +31,16 @@ services:
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-law.nevatal.id,*.nevatal.id,localhost,127.0.0.1,backend,frontend}
       - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS:-https://law.nevatal.id,http://law.nevatal.id,http://localhost:5190,http://127.0.0.1:5190}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - APP_ENV=${APP_ENV:-development}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
+      - REQUIRE_ADMIN_AUTH=${REQUIRE_ADMIN_AUTH:-true}
+      - DATA_DIR=/app/data
+      - HISTORY_DATA_DIR=/app/data/history
+      - INGESTION_DATA_DIR=/app/data/ingestion
+      - BENCHMARK_RUNS_DIR=/app/data/benchmark_runs
     restart: unless-stopped
+    volumes:
+      - pasalva_data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
       interval: 15s
@@ -92,6 +101,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  pasalva_data:
   postgres_data:
   chroma_data:
   ollama_models:

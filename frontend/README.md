@@ -1,16 +1,45 @@
-# React + Vite
+# PasalVA Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The PasalVA legal intelligence workspace: React 19 + Vite + Tailwind CSS 4.
 
-Currently, two official plugins are available:
+## Commands
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```bash
+npm install
+npm run dev       # http://localhost:5190, proxies to http://127.0.0.1:8050
+npm run build     # production build in dist/
+npm run preview   # serve the production build
+npm run test      # node:test checks for shared utilities/navigation
+npm run lint
+```
 
-## React Compiler
+Set `VITE_BACKEND_ORIGIN` when the backend is not on port 8050 and
+`VITE_API_BASE_URL` only when the API is not proxied by Vite/nginx.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Structure
 
-## Expanding the ESLint configuration
+- `src/App.jsx` — application shell, theme resolution, responsive navigation,
+  persistent preferences and voice drawer.
+- `src/pages/` — Overview, Research, Documents, Graph, Compliance, History,
+  Benchmark, Data Sources, Monitoring, Models, Settings, Documentation.
+- `src/components/layout/` — sidebar, top bar and voice accessibility panel.
+- `src/components/ui/` — design-system primitives, icon set, Markdown renderer
+  and toast notifications.
+- `src/lib/api.js` — the only place that knows API paths.
+- `src/hooks/` — async data lifecycle, persistent local state and existing
+  chat/voice hooks.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## UX contracts
+
+- Loading, empty and error states are rendered for every data surface.
+- Research answers keep statutory text and AI interpretation visually separate.
+- Evidence shows provenance, legal status, retrieval channel and score; source
+  classes distinguish primary legislation, implementing regulations, court
+  decisions, secondary commentary and demonstration data.
+- The sidebar, theme and research defaults persist per browser. The admin key is
+  kept only in `sessionStorage` and cleared when the tab closes.
+- Mobile uses a drawer and a compact bottom navigation; the evidence panel is
+  full-width on small screens.
+
+The production nginx config proxies `/chat`, `/legal`, `/api`, `/history`,
+`/admin`, `/health` and `/ready` to the backend and serves the SPA fallback.

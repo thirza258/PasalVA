@@ -13,8 +13,10 @@ never reasons over orphan fragments.
 
 from __future__ import annotations
 
+import difflib
 import logging
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -42,6 +44,7 @@ class HierarchicalNode:
     source_authority: str = "official"  # official, secondary
     effective_from: Optional[str] = None
     effective_until: Optional[str] = None
+    subparagraph: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def full_citation(self) -> str:
@@ -54,6 +57,8 @@ class HierarchicalNode:
             parts.append(self.article)
         if self.paragraph:
             parts.append(self.paragraph)
+        if self.subparagraph:
+            parts.append(self.subparagraph)
         return " ".join(parts)
 
     def context_prompt(self) -> str:
@@ -66,10 +71,39 @@ class HierarchicalNode:
             lines.append(f"Bab / Bagian: {self.chapter}")
         if self.article:
             lines.append(f"Ketentuan: {self.article} {self.paragraph}".strip())
+        if self.effective_from:
+            lines.append(f"Berlaku sejak: {self.effective_from}")
+        if self.effective_until:
+            lines.append(f"Berlaku sampai: {self.effective_until}")
         lines.append(f"Teks Hukum:\n{self.text.strip()}")
         if self.status in ("diubah", "dicabut"):
             lines.append(f"> PERINGATAN: Ketentuan ini berstatus {self.status.upper()} dalam sistem perundang-undangan RI.")
         return "\n".join(lines)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "instrument_id": self.instrument_id,
+            "instrument_title": self.instrument_title,
+            "instrument_type": self.instrument_type,
+            "number": self.number,
+            "year": self.year,
+            "status": self.status,
+            "chapter": self.chapter,
+            "article": self.article,
+            "paragraph": self.paragraph,
+            "subparagraph": self.subparagraph,
+            "text": self.text,
+            "parent_id": self.parent_id,
+            "children_ids": list(self.children_ids),
+            "source_url": self.source_url,
+            "source_authority": self.source_authority,
+            "effective_from": self.effective_from,
+            "effective_until": self.effective_until,
+            "citation": self.full_citation(),
+            "metadata": dict(self.metadata),
+            "data_origin": self.metadata.get("data_origin", "seed"),
+        }
 
     def to_retrieval_result(self, score: float = 1.0) -> RetrievalResult:
         meta = {
@@ -85,6 +119,15 @@ class HierarchicalNode:
             "source_authority": self.source_authority,
             "hierarchical_id": self.id,
             "document": self.text,
+            "effective_from": self.effective_from,
+            "effective_until": self.effective_until,
+            "data_origin": self.metadata.get("data_origin", "seed"),
+            "provenance": self.metadata.get(
+                "provenance", self.source_url or f"seed:{self.id}"
+            ),
+            "document_version": self.metadata.get("document_version"),
+            "is_current": self.metadata.get("is_current", True),
+            "retrieval_channel": "hierarchical",
         }
         return RetrievalResult(
             document=self.context_prompt(),
@@ -100,46 +143,164 @@ class HierarchicalLegalStore:
     def __init__(self):
         self.nodes: Dict[str, HierarchicalNode] = {}
         self.instruments: Dict[str, List[str]] = {}  # instrument_id -> list of node_ids
+        # Immutable historical snapshots keyed by node id. Replacing live state
+        # never deletes a version.
+        self.versions: Dict[str, List[Dict[str, Any]]] = {}
+        self._lock = threading.RLock()
         self._seed_authoritative_nodes()
+        self._annotate_seed_nodes()
+        self._link_hierarchy()
 
-    def add_node(self, node: HierarchicalNode) -> None:
-        self.nodes[node.id] = node
-        self.instruments.setdefault(node.instrument_id, []).append(node.id)
+    def _annotate_seed_nodes(self) -> None:
+        """Attach honest provenance/domain metadata to bundled demonstration data."""
+        domain_markers = {
+            "employment_law": ("ketenagakerjaan", "phk", "pesangon", "mutasi", "pekerja"),
+            "criminal_law": ("pidana", "kuhp", "pencemaran", "penghinaan"),
+            "cyber_law": ("ite", "elektronik", "informasi dan transaksi"),
+            "consumer_protection": ("perlindungan konsumen", "klausula baku"),
+            "constitutional_law": ("undang-undang dasar", "konstitusi"),
+        }
+        for node in self.snapshot_nodes():
+            title = (node.instrument_title + " " + node.text).lower()
+            node.metadata["data_origin"] = "seed"
+            node.metadata.setdefault(
+                "provenance", node.source_url or f"seed:{node.id}"
+            )
+            if not node.metadata.get("domain"):
+                for domain, markers in domain_markers.items():
+                    if any(marker in title for marker in markers):
+                        node.metadata["domain"] = domain
+                        break
+            node.metadata.setdefault("parser_version", "seed-1")
+            node.metadata.setdefault("immutable", True)
+            institution = {
+                "UU": "DPR dan Presiden RI",
+                "UUD": "MPR RI",
+                "PP": "Presiden RI",
+                "PERPRES": "Presiden RI",
+                "PERMEN": "Kementerian RI",
+                "PUTUSAN_MA": "Mahkamah Agung RI",
+                "PUTUSAN_MK": "Mahkamah Konstitusi RI",
+            }.get(node.instrument_type.upper(), "")
+            node.metadata.setdefault("issuing_institution", institution)
+
+    def add_node(self, node: HierarchicalNode, *, allow_replace: bool = True) -> None:
+        with self._lock:
+            if node.id in self.nodes and allow_replace:
+                self.versions.setdefault(node.id, []).append(self.nodes[node.id].to_dict())
+            elif node.id in self.nodes:
+                raise ValueError(f"hierarchical node {node.id!r} already exists")
+            node.metadata.setdefault("data_origin", "verified")
+            node.metadata.setdefault("provenance", node.source_url or f"node:{node.id}")
+            self.nodes[node.id] = node
+            if node.id not in self.instruments.setdefault(node.instrument_id, []):
+                self.instruments[node.instrument_id].append(node.id)
+
+    def snapshot_nodes(self) -> List[HierarchicalNode]:
+        """Thread-safe snapshot for readers while ingestion may be adding."""
+        with self._lock:
+            return list(self.nodes.values())
+
+    def snapshot_items(self) -> List[tuple[str, HierarchicalNode]]:
+        with self._lock:
+            return list(self.nodes.items())
+
+    def _link_hierarchy(self) -> None:
+        """Infer child/parent links from instrument, article and paragraph."""
+        for node in self.snapshot_nodes():
+            siblings = [
+                other
+                for other in self.snapshot_nodes()
+                if other.instrument_id == node.instrument_id
+                and other.article == node.article
+                and other.paragraph != node.paragraph
+            ]
+            node.children_ids = sorted({s.id for s in siblings})
+            if not node.parent_id:
+                parent = next(
+                    (
+                        other
+                        for other in self.snapshot_nodes()
+                        if other.instrument_id == node.instrument_id
+                        and other.article == node.article
+                        and other.paragraph != node.paragraph
+                        and other.id != node.id
+                    ),
+                    None,
+                )
+                if parent is not None:
+                    node.parent_id = parent.id
 
     def get_node(self, node_id: str) -> Optional[HierarchicalNode]:
         return self.nodes.get(node_id)
 
     def get_instrument_nodes(self, instrument_id: str) -> List[HierarchicalNode]:
-        node_ids = self.instruments.get(instrument_id, [])
-        return [self.nodes[nid] for nid in node_ids if nid in self.nodes]
+        with self._lock:
+            node_ids = list(self.instruments.get(instrument_id, []))
+            return [self.nodes[nid] for nid in node_ids if nid in self.nodes]
 
     def search(
         self,
         query: str,
         domain: Optional[str] = None,
         top_k: int = 5,
+        *,
+        instrument_type: Optional[str] = None,
+        year: Optional[int] = None,
+        status: Optional[str] = None,
+        expand_parent_context: bool = True,
+        domains: Optional[Sequence[str]] = None,
+        include_superseded: bool = False,
     ) -> List[RetrievalResult]:
-        """Hierarchical search matching articles, paragraphs, and statutory content."""
+        """Hierarchical search matching articles, paragraphs, and content.
+
+        A matched article always travels with its sibling paragraphs and its
+        chapter context, but never with unrelated sections of the instrument.
+        """
         query_lower = query.lower()
         scored: List[Tuple[float, HierarchicalNode]] = []
 
         # Look for explicit article queries (e.g. "Pasal 151", "Pasal 36")
         pasal_match = re.search(r"pasal\s+(\d+[a-z]?)", query_lower)
         target_pasal = pasal_match.group(0) if pasal_match else None
+        # Preserve legal abbreviations and exact statutory phrases in matching.
+        from common.text import INDONESIAN_STOPWORDS
 
-        terms = [t for t in re.findall(r"\w+", query_lower) if len(t) > 2]
+        terms = [
+            t
+            for t in re.findall(r"[a-z0-9][a-z0-9./-]{1,}", query_lower)
+            if len(t) > 2 and t not in INDONESIAN_STOPWORDS
+        ]
 
-        for node in self.nodes.values():
+        for node in self.snapshot_nodes():
+            if not include_superseded and node.metadata.get("is_current") is False:
+                continue
+            if instrument_type and node.instrument_type.lower() != instrument_type.lower():
+                continue
+            if year and node.year != year:
+                continue
+            if status and node.status.lower() != status.lower():
+                continue
+            if domain:
+                node_domain = str(node.metadata.get("domain", "")).lower()
+                if domain.lower() not in node_domain and domain.lower() not in node.instrument_title.lower():
+                    continue
+            if domains and "general_indonesian_law" not in domains:
+                node_domain = str(node.metadata.get("domain", "")).lower()
+                title_lower = node.instrument_title.lower()
+                if node_domain not in domains and not any(
+                    str(d).replace("_", " ") in title_lower for d in domains
+                ):
+                    continue
+
             score = 0.0
             node_text_lower = node.text.lower()
             node_article_lower = node.article.lower()
             node_title_lower = node.instrument_title.lower()
 
-            # Exact article match boost
             if target_pasal and target_pasal in node_article_lower:
                 score += 5.0
 
-            # Content match
             for term in terms:
                 if term in node_text_lower:
                     score += 1.0
@@ -149,16 +310,185 @@ class HierarchicalLegalStore:
                     score += 0.5
 
             if score > 0:
-                # Active law bonus
                 if node.status == "berlaku":
                     score += 0.5
                 elif node.status == "dicabut":
                     score -= 0.5
-
+                if node.metadata.get("data_origin") == "verified":
+                    score += 0.25
                 scored.append((score, node))
 
         scored.sort(key=lambda x: x[0], reverse=True)
-        return [node.to_retrieval_result(score=s) for s, node in scored[:top_k]]
+        direct = scored[:top_k]
+        if not expand_parent_context:
+            return [node.to_retrieval_result(score=s) for s, node in direct]
+
+        expanded: List[Tuple[float, HierarchicalNode]] = []
+        seen: set[str] = set()
+        for score, node in direct:
+            for sibling in self.get_article_with_relatives(node.id):
+                if sibling.id in seen:
+                    continue
+                seen.add(sibling.id)
+                # Siblings carry slightly less weight than the explicit match.
+                sibling_score = score if sibling.id == node.id else max(score - 0.35, 0.1)
+                expanded.append((sibling_score, sibling))
+        expanded.sort(key=lambda x: x[0], reverse=True)
+        return [node.to_retrieval_result(score=s) for s, node in expanded[: max(top_k, len(direct))]]
+
+    def get_article_with_relatives(self, node_id: str) -> List[HierarchicalNode]:
+        """The matched article's paragraph siblings plus parent chapter text.
+
+        Returning the whole instrument here was the LawRAG failure mode: the
+        model received unrelated chapters and had no way to attribute them.
+        """
+        node = self.nodes.get(node_id)
+        if node is None:
+            return []
+        return sorted(
+            [
+                other
+                for other in self.snapshot_nodes()
+                if other.instrument_id == node.instrument_id
+                and other.article == node.article
+                and (
+                    other.id == node.id
+                    or other.metadata.get("is_current") is not False
+                )
+            ],
+            key=lambda n: (n.paragraph or "", n.id),
+        )
+
+    def get_instrument_hierarchy(
+        self, instrument_id: str, *, include_superseded: bool = False
+    ) -> Dict[str, Any]:
+        nodes = [
+            node
+            for node in self.get_instrument_nodes(instrument_id)
+            if include_superseded or node.metadata.get("is_current") is not False
+        ]
+        if not nodes:
+            return {}
+        chapters: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+        for node in nodes:
+            chapter = node.chapter or "Tanpa Bab"
+            chapters.setdefault(chapter, {}).setdefault(node.article or "Tanpa Pasal", []).append(
+                node.to_dict()
+            )
+        return {
+            "instrument_id": instrument_id,
+            "title": nodes[0].instrument_title,
+            "type": nodes[0].instrument_type,
+            "number": nodes[0].number,
+            "year": nodes[0].year,
+            "status": nodes[0].status,
+            "source_url": nodes[0].source_url,
+            "chapters": [
+                {
+                    "chapter": chapter,
+                    "articles": [
+                        {"article": article, "paragraphs": paragraphs}
+                        for article, paragraphs in articles.items()
+                    ],
+                }
+                for chapter, articles in chapters.items()
+            ],
+        }
+
+    def get_article_detail(self, node_id: str) -> Optional[Dict[str, Any]]:
+        node = self.nodes.get(node_id)
+        if node is None:
+            return None
+        related = self.get_article_with_relatives(node_id)
+        versions = self.versions.get(node_id, [])
+        return {
+            "node": node.to_dict(),
+            "paragraphs": [n.to_dict() for n in related],
+            "versions": versions,
+            "related_instruments": sorted(
+                {
+                    other.instrument_id
+                    for other in self.snapshot_nodes()
+                    if other.instrument_id != node.instrument_id
+                    and (
+                        node.article.lower() in other.text.lower()
+                        or other.article.lower() in node.text.lower()
+                    )
+                }
+            ),
+            "source_provenance": {
+                "source_url": node.source_url,
+                "authority": node.source_authority,
+                "data_origin": node.metadata.get("data_origin", "seed"),
+            },
+        }
+
+    def compare_instruments(self, left_id: str, right_id: str) -> Dict[str, Any]:
+        """Paragraph-level diff between two versions of an instrument."""
+        left = {n.article + " " + n.paragraph: n for n in self.get_instrument_nodes(left_id)}
+        right = {n.article + " " + n.paragraph: n for n in self.get_instrument_nodes(right_id)}
+        added, removed, modified, unchanged = [], [], [], []
+        for key in sorted(set(right) - set(left)):
+            added.append(right[key].to_dict())
+        for key in sorted(set(left) - set(right)):
+            removed.append(left[key].to_dict())
+        for key in sorted(set(left) & set(right)):
+            lnode, rnode = left[key], right[key]
+            if lnode.text.strip() == rnode.text.strip():
+                unchanged.append(key)
+            else:
+                modified.append(
+                    {
+                        "key": key,
+                        "left": lnode.to_dict(),
+                        "right": rnode.to_dict(),
+                        "diff": list(
+                            difflib.unified_diff(
+                                lnode.text.split(),
+                                rnode.text.split(),
+                                fromfile=f"{left_id}:{key}",
+                                tofile=f"{right_id}:{key}",
+                                lineterm="",
+                            )
+                        )[:80],
+                    }
+                )
+        return {
+            "left": left_id,
+            "right": right_id,
+            "added": added,
+            "removed": removed,
+            "modified": modified,
+            "unchanged_count": len(unchanged),
+            "summary": {
+                "added": len(added),
+                "removed": len(removed),
+                "modified": len(modified),
+                "unchanged": len(unchanged),
+            },
+        }
+
+    def stats(self) -> Dict[str, Any]:
+        instruments = {n.instrument_id for n in self.snapshot_nodes()}
+        return {
+            "total_provisions": len(self.nodes),
+            "total_instruments": len(instruments),
+            "types": sorted({n.instrument_type for n in self.snapshot_nodes()}),
+            "statuses": sorted({n.status for n in self.snapshot_nodes()}),
+            "years": sorted({n.year for n in self.snapshot_nodes()}),
+            "chapters": len({n.chapter for n in self.snapshot_nodes() if n.chapter}),
+            "articles": len({(n.instrument_id, n.article) for n in self.snapshot_nodes()}),
+            "verified_provisions": sum(
+                1
+                for n in self.snapshot_nodes()
+                if n.metadata.get("data_origin") == "verified"
+            ),
+            "seed_provisions": sum(
+                1
+                for n in self.snapshot_nodes()
+                if n.metadata.get("data_origin", "seed") == "seed"
+            ),
+        }
 
     def get_article_with_surroundings(self, node_id: str) -> Optional[str]:
         """Retrieve full context of an article including siblings and parent chapter."""
@@ -168,7 +498,7 @@ class HierarchicalLegalStore:
 
         # Find all nodes with same instrument and article
         related = [
-            n for n in self.nodes.values()
+            n for n in self.snapshot_nodes()
             if n.instrument_id == node.instrument_id and n.article == node.article
         ]
         related.sort(key=lambda n: n.paragraph)
@@ -375,10 +705,13 @@ class HierarchicalLegalStore:
 
 # Global singleton instance
 _hierarchical_store: Optional[HierarchicalLegalStore] = None
+_hierarchical_store_lock = threading.Lock()
 
 
 def get_hierarchical_store() -> HierarchicalLegalStore:
     global _hierarchical_store
     if _hierarchical_store is None:
-        _hierarchical_store = HierarchicalLegalStore()
+        with _hierarchical_store_lock:
+            if _hierarchical_store is None:
+                _hierarchical_store = HierarchicalLegalStore()
     return _hierarchical_store

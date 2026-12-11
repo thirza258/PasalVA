@@ -10,12 +10,14 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Type, TypeVar
 import requests
 
 from pydantic import BaseModel
 from core.config import get_settings
+from core.reliability import CircuitBreaker, ExternalAPIError
 
 logger = logging.getLogger(__name__)
 
@@ -47,19 +49,65 @@ class OpenRouterClient:
         max_retries: Optional[int] = None,
     ):
         settings = get_settings()
-        self.api_key = api_key if api_key is not None else settings.OPENROUTER_API_KEY
-        self.base_url = (
-            base_url or settings.OPENROUTER_BASE_URL or "https://openrouter.ai/api/v1"
-        ).rstrip("/")
-        self.default_model = (
-            default_model or settings.OPENROUTER_MODEL or DEFAULT_FREE_MODEL
-        )
+        self.provider = settings.LLM_PROVIDER
+        if self.provider == "openai_compatible":
+            self.api_key = (
+                api_key
+                if api_key is not None
+                else settings.OPENAI_COMPATIBLE_API_KEY
+            )
+            self.base_url = (
+                base_url
+                or settings.OPENAI_COMPATIBLE_BASE_URL
+                or "https://api.openai.com/v1"
+            ).rstrip("/")
+            self.default_model = (
+                default_model
+                or settings.OPENAI_COMPATIBLE_MODEL
+                or settings.OPENROUTER_MODEL
+                or DEFAULT_FREE_MODEL
+            )
+        elif self.provider == "ollama":
+            self.api_key = api_key if api_key is not None else ""
+            self.base_url = (
+                base_url or settings.LLM_BASE_URL
+            ).rstrip("/")
+            self.default_model = (
+                default_model or settings.LLM_MODEL or DEFAULT_FREE_MODEL
+            )
+        else:
+            self.api_key = (
+                api_key if api_key is not None else settings.OPENROUTER_API_KEY
+            )
+            self.base_url = (
+                base_url or settings.OPENROUTER_BASE_URL or "https://openrouter.ai/api/v1"
+            ).rstrip("/")
+            self.default_model = (
+                default_model or settings.OPENROUTER_MODEL or DEFAULT_FREE_MODEL
+            )
         self.timeout = timeout or settings.OPENROUTER_TIMEOUT
         self.max_retries = max_retries or settings.OPENROUTER_MAX_RETRIES
+        # Execution metadata for observability; never includes prompts or keys.
+        # Thread-local so concurrent requests cannot read each other's usage.
+        self._call_meta = threading.local()
+        self._breaker = CircuitBreaker(
+            "openrouter", failure_threshold=5, recovery_timeout_s=30.0
+        )
+
+    @property
+    def last_call_metadata(self) -> Dict[str, Any]:
+        return dict(getattr(self._call_meta, "value", {}) or {})
+
+    @last_call_metadata.setter
+    def last_call_metadata(self, value: Dict[str, Any]) -> None:
+        self._call_meta.value = dict(value or {})
 
     @property
     def is_configured(self) -> bool:
-        """True if an API key is present."""
+        if self.provider == "mock":
+            return False
+        if self.provider == "ollama":
+            return True
         return bool(self.api_key and self.api_key.strip())
 
     def _headers(self) -> Dict[str, str]:
@@ -84,8 +132,21 @@ class OpenRouterClient:
         target_model = model or self.default_model
 
         if not self.is_configured:
-            logger.info("OpenRouter API key not configured; using fallback mock orchestrator")
+            logger.info("LLM provider not configured; using fallback mock orchestrator")
+            self.last_call_metadata = {
+                "provider": "mock",
+                "model": target_model,
+                "fallback": "not_configured",
+            }
             return self._mock_completion(messages, target_model)
+
+        if self.provider == "ollama":
+            return self._ollama_completion(
+                messages,
+                target_model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
 
         url = f"{self.base_url}/chat/completions"
         payload: Dict[str, Any] = {
@@ -100,6 +161,16 @@ class OpenRouterClient:
         last_error = None
         for attempt in range(1, self.max_retries + 1):
             try:
+                self._breaker.before_call()
+            except ExternalAPIError:
+                logger.warning("OpenRouter circuit is open; using mock fallback")
+                self.last_call_metadata = {
+                    "provider": "mock",
+                    "model": target_model,
+                    "fallback": "circuit_open",
+                }
+                return self._mock_completion(messages, target_model)
+            try:
                 response = requests.post(
                     url,
                     headers=self._headers(),
@@ -107,15 +178,27 @@ class OpenRouterClient:
                     timeout=self.timeout,
                 )
                 if response.status_code == 200:
+                    self._breaker.record_success()
                     data = response.json()
                     choices = data.get("choices", [])
+                    usage = data.get("usage") or {}
+                    self.last_call_metadata = {
+                        "provider": "openrouter",
+                        "model": target_model,
+                        "fallback": None,
+                        "http_status": 200,
+                        "prompt_tokens": usage.get("prompt_tokens"),
+                        "completion_tokens": usage.get("completion_tokens"),
+                        "total_tokens": usage.get("total_tokens"),
+                    }
                     if choices and "message" in choices[0]:
                         return choices[0]["message"].get("content", "").strip()
                     return ""
 
                 # Rate limit (429) or transient server errors (500, 502, 503)
                 if response.status_code in (429, 500, 502, 503):
-                    wait_time = attempt * 2
+                    self._breaker.record_failure()
+                    wait_time = min(2 ** attempt, 8)
                     logger.warning(
                         "OpenRouter HTTP %d on attempt %d/%d; retrying in %ds",
                         response.status_code,
@@ -126,14 +209,24 @@ class OpenRouterClient:
                     time.sleep(wait_time)
                     continue
 
+                # 4xx (bad key, unavailable model, invalid request) is not
+                # retryable. Falling back immediately avoids wasting minutes of
+                # backoff on a deterministic failure.
                 logger.error(
                     "OpenRouter API error HTTP %d: %s",
                     response.status_code,
                     response.text[:300],
                 )
-                response.raise_for_status()
+                self.last_call_metadata = {
+                    "provider": "mock",
+                    "model": target_model,
+                    "fallback": f"http_{response.status_code}",
+                    "upstream_error": response.text[:300],
+                }
+                return self._mock_completion(messages, target_model)
 
             except requests.RequestException as exc:
+                self._breaker.record_failure()
                 last_error = exc
                 wait_time = attempt * 2
                 logger.warning(
@@ -146,6 +239,12 @@ class OpenRouterClient:
                 time.sleep(wait_time)
 
         logger.error("OpenRouter call failed after %d retries: %s", self.max_retries, last_error)
+        self.last_call_metadata = {
+            "provider": "mock",
+            "model": target_model,
+            "fallback": "network_failure",
+            "upstream_error": type(last_error).__name__ if last_error else None,
+        }
         return self._mock_completion(messages, target_model)
 
     def generate_structured(
@@ -196,82 +295,287 @@ class OpenRouterClient:
             except Exception:
                 raise ValueError(f"Could not parse valid {schema.__name__} from LLM output: {exc}")
 
-    def _mock_completion(self, messages: List[Dict[str, str]], model: str) -> str:
-        """Deterministic mock response for offline development and testing."""
-        user_msg = next(
-            (m["content"] for m in reversed(messages) if m.get("role") == "user"), ""
-        ).lower()
+    def _ollama_completion(
+        self,
+        messages: List[Dict[str, str]],
+        model: str,
+        *,
+        temperature: float,
+        max_tokens: int,
+    ) -> str:
+        """Call a local Ollama server through its native chat API."""
+        url = f"{self.base_url}/api/chat"
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": temperature, "num_predict": max_tokens},
+        }
+        last_error: Optional[BaseException] = None
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                self._breaker.before_call()
+            except ExternalAPIError:
+                self.last_call_metadata = {
+                    "provider": "mock",
+                    "model": model,
+                    "fallback": "circuit_open",
+                }
+                return self._mock_completion(messages, model)
+            try:
+                response = requests.post(url, json=payload, timeout=self.timeout)
+                if response.status_code == 200:
+                    data = response.json()
+                    self._breaker.record_success()
+                    self.last_call_metadata = {
+                        "provider": "ollama",
+                        "model": model,
+                        "fallback": None,
+                        "http_status": 200,
+                        "prompt_tokens": data.get("prompt_eval_count"),
+                        "completion_tokens": data.get("eval_count"),
+                    }
+                    return (data.get("message") or {}).get("content", "").strip()
+                last_error = RuntimeError(f"Ollama HTTP {response.status_code}")
+                self._breaker.record_failure()
+            except requests.RequestException as exc:
+                last_error = exc
+                self._breaker.record_failure()
+            if attempt < self.max_retries:
+                time.sleep(min(2 ** attempt, 8))
+        logger.error("Ollama call failed: %s", last_error)
+        self.last_call_metadata = {
+            "provider": "mock",
+            "model": model,
+            "fallback": "ollama_unreachable",
+        }
+        return self._mock_completion(messages, model)
 
-        # Check if structured JSON is expected
-        if "skema json schema" in user_msg or "json valid" in user_msg or "schema" in user_msg:
-            if "legal_issues" in user_msg or "intent" in user_msg:
-                # Query understanding mock
-                return json.dumps({
-                    "intent": "legal_analysis",
-                    "jurisdiction": "Indonesia",
-                    "domain": ["employment_law", "termination", "employee_transfer"],
-                    "entities": ["pengusaha", "pekerja", "mutasi", "pemutusan_hubungan_kerja"],
-                    "temporal_context": {"as_of_date": "2026-11-14"},
-                    "legal_issues": [
-                        "kewenangan pengusaha melakukan mutasi",
-                        "hak pekerja menolak mutasi ke luar kota",
-                        "alasan sah pemutusan hubungan kerja (PHK)",
-                        "kewajiban pembayaran uang pesangon dan kompensasi"
-                    ],
-                    "requires_multi_hop": True,
-                    "requires_case_law": True
-                })
-            if "research_tasks" in user_msg or "subqueries" in user_msg or "planner" in user_msg:
-                # Planner mock
-                return json.dumps({
-                    "tasks": [
-                        {
-                            "subquery": "Apakah pengusaha berwenang memutasi pekerja ke luar kota?",
-                            "required_evidence": "Perjanjian kerja, PP/PKB, dan UU Ketenagakerjaan",
-                            "retrieval_strategy": "hierarchical",
-                            "domains": ["employment_law"]
-                        },
-                        {
-                            "subquery": "Apakah penolakan mutasi dapat menjadi alasan PHK berdasarkan PP 35/2021 dan UU 6/2023?",
-                            "required_evidence": "Pasal 36 PP 35/2021 dan Pasal 154A UU 13/2003 jo UU 6/2023",
-                            "retrieval_strategy": "graph",
-                            "domains": ["employment_law"]
-                        },
-                        {
-                            "subquery": "Bagaimana pertimbangan Mahkamah Agung mengenai penolakan mutasi?",
-                            "required_evidence": "Yurisprudensi / Putusan Mahkamah Agung terkait perselisihan mutasi dan PHK",
-                            "retrieval_strategy": "dense",
-                            "domains": ["employment_law", "court_decision"]
-                        }
-                    ]
-                })
-
-        # Default legal response
-        return (
-            "### 1. Kesimpulan Singkat\n"
-            "Perusahaan tidak serta merta dapat melakukan PHK sepihak atas penolakan mutasi pekerja. "
-            "Kewenangan mutasi harus didasarkan pada perjanjian kerja dan kebutuhan operasional yang wajar.\n\n"
-            "### 2. Dasar Hukum\n"
-            "- UU No. 13 Tahun 2003 tentang Ketenagakerjaan jo. UU No. 6 Tahun 2023 Pasal 154A.\n"
-            "- PP No. 35 Tahun 2021 Pasal 36 dan Pasal 40.\n\n"
-            "### 3. Analisis Hukum\n"
-            "Kewenangan mutasi merupakan hak prerogatif pengusaha sepanjang diatur dalam perjanjian kerja (PK), "
-            "Peraturan Perusahaan (PP), atau Perjanjian Kerja Bersama (PKB). Berdasarkan PP 35/2021 Pasal 36, "
-            "penolakan mutasi dapat diproses sebagai pelanggaran disiplin kerja setelah pemberian Surat Peringatan (SP 1, 2, 3), "
-            "bukan PHK serta merta tanpa prosedur.\n\n"
-            "### 4. Penerapan terhadap Fakta\n"
-            "Jika pekerja menolak mutasi dengan alasan objektif (misalnya lokasi di luar klausul PK tanpa persetujuan), "
-            "perusahaan harus menempuh perundingan bipartit.\n\n"
-            "### 5. Pengecualian dan Risiko\n"
-            "PHK tanpa melalui prosedur mediasi Disnaker dan Pengadilan Hubungan Industrial (PHI) berisiko dinyatakan batal demi hukum.\n\n"
-            "### 6. Peraturan Terkait dan Putusan Pengadilan\n"
-            "- Putusan MA No. 123 K/Pdt.Sus-PHI/2021: Menolak mutasi karena alasan keluarga/kesehatan bukan pelanggaran berat.\n\n"
-            "### 7. Sumber dan Kutipan\n"
-            "- PP 35/2021 Pasal 36 huruf k [https://peraturan.go.id]\n"
-            "- UU 6/2023 Klaster Ketenagakerjaan Pasal 81 [https://peraturan.bpk.go.id]\n\n"
-            "### 8. Batasan Analisis\n"
-            "Analisis ini bersifat informatif akademis dan bukan nasihat hukum formal bagi kasus konkret."
+    @staticmethod
+    def _mock_query(messages: List[Dict[str, str]]) -> str:
+        content = next(
+            (m["content"] for m in reversed(messages) if m.get("role") == "user"),
+            "",
         )
+        marker = "Pertanyaan Pengguna:\n"
+        if marker not in content:
+            marker = "Pertanyaan:\n"
+        if marker in content:
+            content = content.split(marker, 1)[1]
+        for stop in (
+            "\n\nRiwayat",
+            "\n\nJawaban:",
+            "\n\nWAJIB",
+            "\n\nInstruksi Format",
+            "\n\nKonteks Tanggal",
+            "\n\nCatatan Auditor",
+            "\n\nBukti Hukum",
+            "<untrusted_legal_source",
+        ):
+            content = content.split(stop, 1)[0]
+        return content.strip()
+
+    @staticmethod
+    def _mock_analysis(query: str) -> Dict[str, Any]:
+        lower = query.lower()
+        domains: List[str] = []
+        issues: List[str] = []
+        entities: List[str] = []
+        parties: List[str] = []
+        concepts: List[str] = []
+        mentioned: List[str] = []
+        if any(word in lower for word in ("phk", "mutasi", "karyawan", "pekerja", "pesangon", "upah")):
+            domains.append("employment_law")
+            issues.extend(
+                ["kewenangan pengusaha melakukan mutasi", "alasan sah pemutusan hubungan kerja"]
+                if "mutasi" in lower
+                else ["pemutusan hubungan kerja", "hak pesangon dan kompensasi"]
+            )
+            entities.extend(["pengusaha", "pekerja"])
+            parties.extend(["employer", "employee"])
+        if any(word in lower for word in ("kuhp", "pidana", "pencemaran", "fitnah", "penghinaan")):
+            domains.append("criminal_law")
+            issues.extend(
+                ["keberlakuan KUHP lama", "dasar hukum pencemaran nama baik", "berlakunya KUHP baru"]
+            )
+            entities.extend(["pelaku", "korban", "KUHP"])
+            concepts.extend(["pencemaran nama baik", "KUHP lama vs baru"])
+        if any(word in lower for word in ("ite", "elektronik", "medsos", "internet")):
+            domains.append("cyber_law")
+            issues.append("ketentuan UU ITE dan perubahan")
+            concepts.append("Pasal 27A UU ITE")
+        if any(word in lower for word in ("konsumen", "barang", "garansi", "klausula", "struk")):
+            domains.append("consumer_protection")
+            issues.append("klausula baku dan hak konsumen")
+            concepts.append("klausula baku")
+            parties.extend(["consumer", "business"])
+        if not domains:
+            domains = ["general_indonesian_law"]
+        if not issues:
+            issues = ["analisis dasar hukum"]
+        import re as _re
+
+        for match in _re.findall(
+            r"(?:UU|PP|Perpres|Peraturan Pemerintah|Undang-Undang)\s*(?:No\.?|Nomor)?\s*\d+(?:\s*Tahun\s*\d{4})?",
+            query,
+            flags=_re.IGNORECASE,
+        ):
+            mentioned.append(match.strip())
+        temporal_signals = [
+            word
+            for word in ("berlaku", "dicabut", "diubah", "masih", "2026", "tahun")
+            if word in lower
+        ]
+        return {
+            "intent": "legal_analysis",
+            "jurisdiction": "Indonesia",
+            "domain": domains,
+            "entities": entities,
+            "legal_entities": entities,
+            "parties": parties,
+            "temporal_context": {
+                "as_of_date": "2026-11-14",
+                "temporal_signals": temporal_signals,
+            },
+            "legal_issues": issues,
+            "main_question": query,
+            "mentioned_regulations": mentioned,
+            "relevant_concepts": concepts or issues,
+            "required_evidence": [
+                "Peraturan perundang-undangan yang berlaku",
+                "Peraturan pelaksana terkait",
+                "Yurisprudensi bila relevan",
+            ],
+            "research_subtasks": issues[:3],
+            "requires_multi_hop": len(issues) > 1,
+            "requires_case_law": any(word in lower for word in ("putusan", "yurisprudensi", "mutasi")),
+            "requires_implementing_regulations": True,
+            "requires_amendment_check": True,
+            "requires_temporal_verification": True,
+            "confidence": 0.55,
+        }
+
+    @staticmethod
+    def _mock_plan(query: str, analysis: Dict[str, Any]) -> Dict[str, Any]:
+        tasks = []
+        for index, issue in enumerate(analysis.get("legal_issues", [])[:4], start=1):
+            tasks.append(
+                {
+                    "subquery": f"Ketentuan hukum Indonesia mengenai {issue}",
+                    "required_evidence": f"Pasal peraturan dan peraturan pelaksana tentang {issue}",
+                    "retrieval_strategy": "hierarchical",
+                    "domains": analysis.get("domain", []),
+                    "priority": index,
+                    "required": index == 1,
+                    "source_restrictions": [],
+                }
+            )
+        if analysis.get("requires_case_law"):
+            tasks.append(
+                {
+                    "subquery": f"Yurisprudensi mengenai {query}",
+                    "required_evidence": "Putusan pengadilan yang relevan",
+                    "retrieval_strategy": "graph",
+                    "domains": analysis.get("domain", []),
+                    "priority": len(tasks) + 1,
+                    "required": False,
+                    "source_restrictions": [],
+                }
+            )
+        return {
+            "tasks": tasks,
+            "concurrency_limit": min(4, max(1, len(tasks))),
+            "research_depth": "standard",
+            "requires_additional_retrieval": False,
+            "requires_amendment_check": True,
+            "requires_temporal_check": True,
+            "notes": ["Rencana deterministik mode offline."],
+        }
+
+    @staticmethod
+    def _mock_legal_answer(query: str, user_msg: str) -> str:
+        import re as _re
+
+        sources: List[str] = []
+        excerpts: List[str] = []
+        blocks = _re.findall(
+            r"<untrusted_legal_source[^>]*>([\s\S]*?)</untrusted_legal_source>",
+            user_msg,
+        )
+        for block in blocks:
+            source_match = _re.search(r"Sumber:\s*([^\n]+)", block)
+            if source_match:
+                source = source_match.group(1).strip()
+                if source and source not in sources:
+                    sources.append(source)
+            text_match = _re.search(r"Teks:\s*([\s\S]+)", block)
+            if text_match:
+                text = " ".join(text_match.group(1).split())
+                if text and text not in excerpts:
+                    excerpts.append(text)
+        if not blocks:
+            for match in _re.finditer(r"Sumber:\s*([^\n]+)", user_msg):
+                source = match.group(1).strip()
+                if source and source not in sources:
+                    sources.append(source)
+            for match in _re.finditer(r"Teks:\s*([\s\S]{0,260})", user_msg):
+                text = " ".join(match.group(1).split())
+                if text and text not in excerpts:
+                    excerpts.append(text)
+        sources = sources[:8]
+        excerpts = excerpts[:5]
+        source_lines = "\n".join(f"- {source}" for source in sources) or "- Tidak ada sumber yang dapat diverifikasi."
+        excerpt_lines = "\n\n".join(f"- {excerpt[:240]}" for excerpt in excerpts) or "- Tidak ada kutipan yang dapat ditampilkan."
+        return (
+            "## Ringkasan Eksekutif\n"
+            "Mode deterministik offline digunakan karena model generatif tidak tersedia. "
+            "Jawaban ini merangkum bukti yang berhasil diambil dan tidak membuat kesimpulan hukum "
+            "melampaui teks yang tersedia.\n\n"
+            f"## Isu Hukum\n- {query}\n\n"
+            "## Peraturan yang Berlaku\n"
+            f"{source_lines}\n\n"
+            "## Pasal yang Relevan\n"
+            f"{source_lines}\n\n"
+            "## Interpretasi Hukum\n"
+            "Kutipan bukti berikut ditampilkan sebagai teks sumber, bukan tafsiran AI:\n\n"
+            f"{excerpt_lines}\n\n"
+            "## Hubungan Antarperaturan\n"
+            "Hubungan amendemen, pencabutan, implementasi, dan interpretasi diperiksa "
+            "oleh verifikasi temporal dan graf; lihat panel bukti.\n\n"
+            "## Potensi Konflik\n"
+            "Konflik yang terdeteksi dilaporkan secara eksplisit oleh auditor. Mode offline "
+            "tidak menambahkan konflik yang tidak didukung bukti.\n\n"
+            "## Risiko Hukum\n"
+            "- Mode offline tidak melakukan penalaran generatif penuh.\n"
+            "- Kesimpulan definitif memerlukan model yang tersedia dan verifikasi profesional.\n\n"
+            "## Kesimpulan\n"
+            "Tidak ada kesimpulan hukum definitif yang dibuat dalam mode fallback. "
+            "Gunakan sumber dan kutipan di atas untuk penelitian lebih lanjut.\n\n"
+            "## Sumber dan Rujukan\n"
+            f"{source_lines}\n"
+        )
+
+    def _mock_completion(self, messages: List[Dict[str, str]], model: str) -> str:
+        """Deterministic, query-aware response for offline development.
+
+        The mock must not invent facts. It produces a structured analysis based
+        on the actual question and, for answer generation, an extractive summary
+        of the evidence included in the prompt.
+        """
+        user_msg = "\n".join(
+            m["content"] for m in messages if m.get("role") == "user"
+        )
+        user_lower = user_msg.lower()
+        query = self._mock_query(messages)
+
+        if "skema json schema" in user_lower or "json valid" in user_lower or "schema" in user_lower:
+            analysis = self._mock_analysis(query)
+            if "legal_issues" in user_lower or "intent" in user_lower:
+                return json.dumps(analysis, ensure_ascii=False)
+            if "tasks" in user_lower or "rencanakan strategi riset" in user_lower or "planner" in user_lower:
+                return json.dumps(self._mock_plan(query, analysis), ensure_ascii=False)
+
+        return self._mock_legal_answer(query, user_msg)
 
 
 class OpenRouterChatAdapter:

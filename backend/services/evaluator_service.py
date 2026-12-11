@@ -111,6 +111,8 @@ class EvaluatorService:
 
         scores = self.score_docs(query, [r.document for r in results])
         for result, score in zip(results, scores):
+            result.metadata.setdefault("pre_rerank_score", float(result.score))
+            result.metadata["reranker_score"] = float(score)
             result.score = score
             result.source = f"{result.source}+rerank" if result.source else "rerank"
 

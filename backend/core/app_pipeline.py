@@ -17,6 +17,7 @@ Faults this replaces:
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
@@ -80,6 +81,7 @@ class AppPipeline:
         # Terms already fetched from the live API this process, so a repeated
         # question does not re-hit a throttled endpoint.
         self._fetched_terms: set[str] = set()
+        self._fetched_terms_lock = threading.Lock()
 
     @property
     def speech_service(self) -> Any:
@@ -202,7 +204,8 @@ class AppPipeline:
             return False
         if self.pasal_service is None or not self.pasal_service.is_configured():
             return False
-        return bool(set(self._search_terms(query, keywords)) - self._fetched_terms)
+        with self._fetched_terms_lock:
+            return bool(set(self._search_terms(query, keywords)) - self._fetched_terms)
 
     @staticmethod
     def _search_terms(query: str, keywords: Optional[Sequence[str]]) -> List[str]:
@@ -223,9 +226,14 @@ class AppPipeline:
 
         ingested = 0
         for term in self._search_terms(query, keywords):
-            if term in self._fetched_terms:
-                continue
-            self._fetched_terms.add(term)
+            with self._fetched_terms_lock:
+                if term in self._fetched_terms:
+                    continue
+                # Bound the process-local cache so a long-running worker does
+                # not retain every term it has ever seen.
+                if len(self._fetched_terms) >= 1000:
+                    self._fetched_terms.clear()
+                self._fetched_terms.add(term)
             try:
                 response = self.pasal_service.search_pasal(term)
                 snippets, metadatas = self.pasal_service._get_snippets_and_metadata(

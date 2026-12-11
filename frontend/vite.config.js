@@ -17,7 +17,10 @@ export default defineConfig({
       '/chat': { target: BACKEND, changeOrigin: true },
       '/legal': { target: BACKEND, changeOrigin: true },
       '/api': { target: BACKEND, changeOrigin: true },
+      '/history': { target: BACKEND, changeOrigin: true },
+      '/admin': { target: BACKEND, changeOrigin: true },
       '/health': { target: BACKEND, changeOrigin: true },
+      '/ready': { target: BACKEND, changeOrigin: true },
     },
   },
   preview: {
@@ -28,7 +31,10 @@ export default defineConfig({
       '/chat': { target: BACKEND, changeOrigin: true },
       '/legal': { target: BACKEND, changeOrigin: true },
       '/api': { target: BACKEND, changeOrigin: true },
+      '/history': { target: BACKEND, changeOrigin: true },
+      '/admin': { target: BACKEND, changeOrigin: true },
       '/health': { target: BACKEND, changeOrigin: true },
+      '/ready': { target: BACKEND, changeOrigin: true },
     },
   },
 })

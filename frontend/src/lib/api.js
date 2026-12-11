@@ -1,122 +1,426 @@
 // Single place where the backend lives.
 //
-// Every hook used to hardcode `http://localhost:8000`, which meant the app
-// could only ever run on one developer's machine — not in Docker, not behind
-// nginx, not on any other host. Requests are relative by default and proxied
-// to the backend by Vite in development and by nginx in production; set
-// VITE_API_BASE_URL to point somewhere else.
+// Requests are relative by default and proxied to the backend by Vite in
+// development and by nginx in production; set VITE_API_BASE_URL to point
+// somewhere else.
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
+const ADMIN_KEY_STORAGE = "pasalva.adminKey";
+
 export const apiUrl = (path) => `${API_BASE}${path}`;
+
+export function setAdminKey(value) {
+  try {
+    if (value) sessionStorage.setItem(ADMIN_KEY_STORAGE, value);
+    else sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+  } catch {
+    // Storage can be unavailable in private mode. The in-memory fallback is
+    // deliberately not persisted.
+  }
+}
+
+export function getAdminKey() {
+  try {
+    return sessionStorage.getItem(ADMIN_KEY_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
 
 async function readError(response) {
   try {
     const body = await response.json();
-    return body.detail || `Request failed (${response.status})`;
+    const detail = body?.error?.message || body?.detail;
+    if (detail) return typeof detail === "string" ? detail : JSON.stringify(detail);
+    return `Request failed (${response.status})`;
   } catch {
     return `Request failed (${response.status})`;
   }
 }
 
-/** POST a JSON query and return the answer payload. */
-export async function askQuestion(query, { signal } = {}) {
-  const response = await fetch(apiUrl("/chat/query"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
+async function request(path, { method = "GET", body, signal, headers = {}, admin = false } = {}) {
+  const finalHeaders = { ...headers };
+  let payload = body;
+  if (body !== undefined && !(body instanceof FormData)) {
+    finalHeaders["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
+  if (admin) {
+    const key = getAdminKey();
+    if (key) finalHeaders["X-Admin-Key"] = key;
+  }
+  const response = await fetch(apiUrl(path), {
+    method,
+    headers: finalHeaders,
+    body: payload,
     signal,
   });
+  if (!response.ok) {
+    const error = new Error(await readError(response));
+    error.status = response.status;
+    throw error;
+  }
+  return response;
+}
 
-  if (!response.ok) throw new Error(await readError(response));
+async function json(path, options) {
+  const response = await request(path, options);
   return response.json();
 }
 
-/** POST recorded audio and return transcript + answer + spoken reply. */
+function queryString(params = {}) {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === "") return;
+    if (Array.isArray(value)) value.forEach((v) => search.append(key, v));
+    else search.append(key, String(value));
+  });
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
+// --- Legacy chat / voice ---------------------------------------------------
+
+export async function askQuestion(query, { signal } = {}) {
+  return json("/chat/query", { method: "POST", body: { query }, signal });
+}
+
 export async function askByVoice(audioBlob, { signal } = {}) {
   const formData = new FormData();
   formData.append("audio", audioBlob, "recording.wav");
-
-  const response = await fetch(apiUrl("/chat/voice"), {
-    method: "POST",
-    body: formData,
-    signal,
-  });
-
-  if (!response.ok) throw new Error(await readError(response));
-  return response.json();
+  return json("/chat/voice", { method: "POST", body: formData, signal });
 }
 
-/** POST text and return spoken audio as a Blob. */
 export async function synthesizeSpeech(text, { signal } = {}) {
-  const response = await fetch(apiUrl("/chat/tts"), {
+  const response = await request("/chat/tts", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: { text },
     signal,
   });
-
-  if (!response.ok) throw new Error(await readError(response));
   return response.blob();
 }
 
-/** POST legal question for full multi-agent analysis. */
-export async function analyzeLegalQuestion(query, { asOfDate, history, signal } = {}) {
-  const response = await fetch(apiUrl("/legal/analyze"), {
+// --- Research --------------------------------------------------------------
+
+export async function analyzeLegalQuestion(
+  query,
+  {
+    asOfDate,
+    history,
+    jurisdiction = "Indonesia",
+    domains = [],
+    depth = "standard",
+    sourceRestrictions = [],
+    signal,
+  } = {},
+) {
+  return json("/legal/analyze", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, as_of_date: asOfDate, history }),
+    signal,
+    body: {
+      query,
+      as_of_date: asOfDate || null,
+      history: history || null,
+      jurisdiction,
+      domains,
+      depth,
+      source_restrictions: sourceRestrictions,
+    },
+  });
+}
+
+export async function validateLegalQuery(query, { asOfDate, signal } = {}) {
+  return json("/legal/query/validate", {
+    method: "POST",
+    body: { query, as_of_date: asOfDate || null },
     signal,
   });
-  if (!response.ok) throw new Error(await readError(response));
-  return response.json();
 }
 
-/** POST legal question to get research plan and issue breakdown. */
-export async function planLegalResearch(query, { signal } = {}) {
-  const response = await fetch(apiUrl("/legal/plan"), {
+export async function planLegalResearch(query, { asOfDate, depth, domains, signal } = {}) {
+  return json("/legal/plan", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query }),
+    body: {
+      query,
+      as_of_date: asOfDate || null,
+      depth: depth || "standard",
+      domains: domains || [],
+    },
     signal,
   });
-  if (!response.ok) throw new Error(await readError(response));
-  return response.json();
 }
 
-/** GET legal knowledge graph nodes, edges, and statistics. */
-export async function getLegalKnowledgeGraph({ signal } = {}) {
-  const response = await fetch(apiUrl("/legal/graph"), { signal });
-  if (!response.ok) throw new Error(await readError(response));
-  return response.json();
+// --- Documents -------------------------------------------------------------
+
+export async function getHierarchicalDocuments(
+  { q, instrumentType, year, status, authority, institution, limit = 1000, signal } = {},
+) {
+  return json(
+    `/legal/documents${queryString({
+      q,
+      instrument_type: instrumentType,
+      year,
+      status,
+      authority,
+      institution,
+      limit,
+    })}`,
+    { signal },
+  );
 }
 
-/** GET hierarchical legal documents and provisions. */
-export async function getHierarchicalDocuments({ signal } = {}) {
-  const response = await fetch(apiUrl("/legal/documents"), { signal });
-  if (!response.ok) throw new Error(await readError(response));
-  return response.json();
+export async function getInstruments({ signal } = {}) {
+  return json("/legal/documents/instruments", { signal });
 }
 
-/** POST case scenario or contract clause for compliance check. */
-export async function checkCompliance(scenarioText, { signal } = {}) {
-  const response = await fetch(apiUrl("/legal/compliance"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scenario_text: scenarioText }),
+export async function getInstrumentHierarchy(instrumentId, { signal } = {}) {
+  return json(`/legal/documents/hierarchy/${encodeURIComponent(instrumentId)}`, {
     signal,
   });
-  if (!response.ok) throw new Error(await readError(response));
-  return response.json();
 }
 
-/** POST to run Indonesian Legal RAG Benchmark. */
-export async function runLegalBenchmark(maxSamples = null, { signal } = {}) {
-  const response = await fetch(apiUrl("/legal/benchmark/run"), {
+export async function getDocumentDetail(nodeId, { signal } = {}) {
+  return json(`/legal/documents/${encodeURIComponent(nodeId)}`, { signal });
+}
+
+export async function compareDocuments(left, right, { signal } = {}) {
+  return json(
+    `/legal/documents/compare${queryString({ left, right })}`,
+    { signal },
+  );
+}
+
+// --- Knowledge graph -------------------------------------------------------
+
+export async function getLegalKnowledgeGraph(
+  { relations, regulationType, domain, includeInverse = false, signal } = {},
+) {
+  const relationValue = Array.isArray(relations) ? relations.join(",") : relations;
+  return json(
+    `/legal/graph${queryString({
+      relations: relationValue,
+      regulation_type: regulationType,
+      domain,
+      include_inverse: includeInverse,
+    })}`,
+    { signal },
+  );
+}
+
+export async function getGraphNodeDetail(nodeId, { signal } = {}) {
+  return json(`/legal/graph/nodes/${encodeURIComponent(nodeId)}`, { signal });
+}
+
+export async function getGraphPath(source, target, { signal } = {}) {
+  return json(
+    `/legal/graph/path${queryString({ source, target })}`,
+    { signal },
+  );
+}
+
+export async function validateLegalGraph({ signal } = {}) {
+  return json("/legal/graph/validate", { signal });
+}
+
+// --- Compliance ------------------------------------------------------------
+
+export async function checkCompliance(
+  scenarioText,
+  {
+    contractClauses,
+    targetDomains,
+    mode = "scenario",
+    asOfDate,
+    signal,
+  } = {},
+) {
+  return json("/legal/compliance", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ max_samples: maxSamples }),
+    signal,
+    body: {
+      scenario_text: scenarioText,
+      contract_clauses: contractClauses || [],
+      target_domains: targetDomains || [],
+      mode,
+      as_of_date: asOfDate || null,
+    },
+  });
+}
+
+// --- Benchmark -------------------------------------------------------------
+
+export async function runLegalBenchmark(maxSamples = null, { signal, baselineRunId } = {}) {
+  return json("/legal/benchmark/run", {
+    method: "POST",
+    body: { max_samples: maxSamples, baseline_run_id: baselineRunId || null },
     signal,
   });
-  if (!response.ok) throw new Error(await readError(response));
-  return response.json();
+}
+
+export async function getBenchmarkHistory({ limit = 20, signal } = {}) {
+  return json(`/legal/benchmark/history${queryString({ limit })}`, { signal });
+}
+
+export async function getBenchmarkRun(runId, { signal } = {}) {
+  return json(`/legal/benchmark/${encodeURIComponent(runId)}`, { signal });
+}
+
+export async function compareBenchmarks(left, right, { signal } = {}) {
+  return json(
+    `/legal/benchmark/compare${queryString({ left, right })}`,
+    { signal },
+  );
+}
+
+// --- Platform --------------------------------------------------------------
+
+export async function getPlatformOverview({ signal } = {}) {
+  return json("/legal/overview", { signal });
+}
+
+export async function getDataSources({ signal } = {}) {
+  return json("/legal/sources", { signal });
+}
+
+export async function getMonitoring({ signal } = {}) {
+  return json("/legal/monitoring", { signal });
+}
+
+export async function getModels({ signal } = {}) {
+  return json("/legal/models", { signal });
+}
+
+export async function getPipelineStages({ signal } = {}) {
+  return json("/legal/pipeline/stages", { signal });
+}
+
+export async function getHealth({ signal } = {}) {
+  return json("/health", { signal });
+}
+
+export async function getReadiness({ signal } = {}) {
+  return json("/ready", { signal });
+}
+
+// --- History ---------------------------------------------------------------
+
+export async function listHistory({ q, projectId, limit = 50, signal } = {}) {
+  return json(
+    `/history${queryString({ q, project_id: projectId, limit })}`,
+    { signal },
+  );
+}
+
+export async function getHistorySession(sessionId, { signal } = {}) {
+  return json(`/history/${encodeURIComponent(sessionId)}`, { signal });
+}
+
+export async function updateHistorySession(
+  sessionId,
+  { title, notes, projectId },
+  { signal } = {},
+) {
+  return json(`/history/${encodeURIComponent(sessionId)}`, {
+    method: "PATCH",
+    body: { title, notes, project_id: projectId },
+    signal,
+  });
+}
+
+export async function deleteHistorySession(sessionId, { signal } = {}) {
+  return json(`/history/${encodeURIComponent(sessionId)}`, {
+    method: "DELETE",
+    signal,
+  });
+}
+
+export async function createHistoryProject(name, { signal } = {}) {
+  return json("/history/projects", { method: "POST", body: { name }, signal });
+}
+
+export async function compareHistorySessions(left, right, { signal } = {}) {
+  return json(`/history/compare${queryString({ left, right })}`, { signal });
+}
+
+export async function exportHistorySession(sessionId, { signal } = {}) {
+  const response = await request(`/history/${encodeURIComponent(sessionId)}/export`, {
+    signal,
+  });
+  return response.text();
+}
+
+// --- Admin / ingestion -----------------------------------------------------
+
+export async function getIngestionDashboard({ signal } = {}) {
+  return json("/admin/ingestion/dashboard", { admin: true, signal });
+}
+
+export async function getIngestionSources({ signal } = {}) {
+  return json("/admin/ingestion/sources", { admin: true, signal });
+}
+
+export async function ingestTextDocument(payload, { signal } = {}) {
+  return json("/admin/ingestion/documents", {
+    method: "POST",
+    body: payload,
+    admin: true,
+    signal,
+  });
+}
+
+export async function ingestUrlDocument(payload, { signal } = {}) {
+  return json("/admin/ingestion/documents/from-url", {
+    method: "POST",
+    body: payload,
+    admin: true,
+    signal,
+  });
+}
+
+export async function runFullReindex() {
+  return json("/admin/ingestion/reindex", { method: "POST", admin: true });
+}
+
+export async function retryIngestionJob(jobId) {
+  return json(`/admin/ingestion/jobs/${encodeURIComponent(jobId)}/retry`, {
+    method: "POST",
+    admin: true,
+  });
+}
+
+export async function pauseIngestionJob(jobId) {
+  return json(`/admin/ingestion/jobs/${encodeURIComponent(jobId)}/pause`, {
+    method: "POST",
+    admin: true,
+  });
+}
+
+export async function resumeIngestionJob(jobId) {
+  return json(`/admin/ingestion/jobs/${encodeURIComponent(jobId)}/resume`, {
+    method: "POST",
+    admin: true,
+  });
+}
+
+export async function reprocessIngestionDocument(documentId) {
+  return json(
+    `/admin/ingestion/documents/${encodeURIComponent(documentId)}/reprocess`,
+    { method: "POST", admin: true },
+  );
+}
+
+export async function testModelConnectivity(role = "adjudicator") {
+  return json("/admin/models/test", {
+    method: "POST",
+    body: { role },
+    admin: true,
+  });
+}
+
+export async function estimateModelCost(role, inputTokens, outputTokens) {
+  return json("/admin/models/cost-estimate", {
+    method: "POST",
+    body: { role, input_tokens: inputTokens, output_tokens: outputTokens },
+    admin: true,
+  });
 }

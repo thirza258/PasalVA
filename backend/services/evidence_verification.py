@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from services.legal_graph import LegalKnowledgeGraph, get_legal_graph
 from services.rag_service import RetrievalResult
+from services.temporal_verification import parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,12 @@ class VerifiedEvidenceItem:
     applicable_date: str
     warnings: List[str] = field(default_factory=list)
     supports_issues: List[str] = field(default_factory=list)
+    retrieval_channel: str = ""
+    source_url: str = ""
+    data_origin: str = ""
+    effective_from: Optional[str] = None
+    effective_until: Optional[str] = None
+    quoted_text: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -50,6 +57,13 @@ class VerifiedEvidenceItem:
             "applicable_date": self.applicable_date,
             "warnings": self.warnings,
             "supports_issues": self.supports_issues,
+            "retrieval_channel": self.retrieval_channel,
+            "source_url": self.source_url,
+            "data_origin": self.data_origin,
+            "effective_from": self.effective_from,
+            "effective_until": self.effective_until,
+            "quoted_text": self.quoted_text,
+            "provenance": self.source_url or self.data_origin,
         }
 
 
@@ -119,9 +133,33 @@ class LegalEvidenceVerifier:
 
             item_warnings = []
             is_valid_time = True
+            effective_from = meta.get("effective_from")
+            effective_until = meta.get("effective_until")
+            temporal_in_force = meta.get("temporal_in_force")
+            if temporal_in_force is False:
+                is_valid_time = False
+                has_temporal_warning = True
+                item_warnings.append(
+                    str(meta.get("temporal_reason") or "Tidak berlaku pada tanggal penelitian.")
+                )
+            target_parsed = parse_date(target_date)
+            start_parsed = parse_date(str(effective_from) if effective_from else None)
+            end_parsed = parse_date(str(effective_until) if effective_until else None)
+            if start_parsed and target_parsed and target_parsed < start_parsed:
+                item_warnings.append(
+                    f"Belum berlaku pada {target_date}; mulai berlaku {effective_from}."
+                )
+                is_valid_time = False
+                has_temporal_warning = True
+            if end_parsed and target_parsed and target_parsed > end_parsed:
+                item_warnings.append(
+                    f"Tidak berlaku pada {target_date}; berakhir {effective_until}."
+                )
+                is_valid_time = False
+                has_temporal_warning = True
 
             # Check status from metadata
-            if doc_status == "dicabut":
+            if doc_status == "dicabut" and temporal_in_force is not True:
                 item_warnings.append(f"Peraturan berstatus DICABUT dan tidak lagi berlaku pada tanggal {target_date}.")
                 is_valid_time = False
                 has_temporal_warning = True
@@ -137,21 +175,34 @@ class LegalEvidenceVerifier:
                     is_valid_time = False
                     has_temporal_warning = True
 
-            # Detect conflicts: e.g. KUHP Lama vs KUHP Baru
-            doc_lower = (res.document + " " + title).lower()
-            if "kuhp" in doc_lower and ("1946" in doc_lower or "wvs" in doc_lower or "lama" in doc_lower):
-                if target_date >= "2026-01-02":
-                    conflicts.append({
-                        "type": "LEX_POSTERIOR",
-                        "description": (
-                            f"KUHP lama (WvS/UU 1/1946) telah dicabut dan digantikan oleh UU No. 1 Tahun 2023 "
-                            f"(KUHP Baru) yang efektif berlaku sejak 2 Januari 2026."
-                        ),
-                        "older_provision": title,
-                        "newer_provision": "UU No. 1 Tahun 2023 tentang KUHP Nasional",
-                    })
+            # Detect the resolved KUHP transition. It is reported for
+            # transparency but is not an unresolved conflict: the successor
+            # instrument and effective date are known.
+            title_lower = title.lower()
+            year_value = str(meta.get("year", ""))
+            is_old_kuhp = (
+                ("kuhp" in title_lower or "kitab undang-undang hukum pidana" in title_lower)
+                and (year_value == "1946" or "lama" in title_lower or "wvs" in title_lower)
+            )
+            if is_old_kuhp and target_date >= "2026-01-02":
+                conflicts.append({
+                    "type": "LEX_POSTERIOR",
+                    "description": (
+                        "KUHP lama (WvS/UU 1/1946) telah dicabut dan digantikan oleh "
+                        "UU No. 1 Tahun 2023 (KUHP Baru) yang efektif berlaku sejak "
+                        "2 Januari 2026."
+                    ),
+                    "older_provision": title,
+                    "newer_provision": "UU No. 1 Tahun 2023 tentang KUHP Nasional",
+                    "resolved": True,
+                    "resolution": (
+                        "Gunakan UU No. 1 Tahun 2023 untuk peristiwa setelah "
+                        "2 Januari 2026; KUHP lama hanya relevan secara historis."
+                    ),
+                })
 
-            # Check issue matching
+            # Check issue matching against the document and its title.
+            doc_lower = (res.document + " " + title).lower()
             matched_issues_for_doc = []
             for issue in issues:
                 issue_words = [w for w in issue.lower().replace("_", " ").split() if len(w) > 3]
@@ -172,6 +223,14 @@ class LegalEvidenceVerifier:
                     applicable_date=target_date,
                     warnings=list(set(item_warnings)),
                     supports_issues=matched_issues_for_doc,
+                    retrieval_channel=str(
+                        meta.get("retrieval_channel") or res.source or ""
+                    ),
+                    source_url=str(meta.get("source_url") or ""),
+                    data_origin=str(meta.get("data_origin") or ""),
+                    effective_from=str(effective_from) if effective_from else None,
+                    effective_until=str(effective_until) if effective_until else None,
+                    quoted_text=res.document,
                 )
             )
 
@@ -179,8 +238,10 @@ class LegalEvidenceVerifier:
         missing = [iss for iss in issues if iss not in covered_issues]
         coverage_ratio = len(covered_issues) / max(len(issues), 1)
 
-        # Decide status
-        if conflicts:
+        # Decide status. Resolved transitions are disclosed but do not make
+        # the evidence set "conflicting".
+        unresolved_conflicts = [c for c in conflicts if not c.get("resolved")]
+        if unresolved_conflicts:
             evidence_status = "conflicting"
         elif coverage_ratio >= 0.7:
             evidence_status = "sufficient"
@@ -194,7 +255,15 @@ class LegalEvidenceVerifier:
 
         summary_notes = []
         if conflicts:
-            summary_notes.append(f"Terdeteksi {len(conflicts)} konflik hierarki perundang-undangan / peraturan pencabut.")
+            if unresolved_conflicts:
+                summary_notes.append(
+                    f"Terdeteksi {len(unresolved_conflicts)} konflik yang belum terselesaikan."
+                )
+            else:
+                summary_notes.append(
+                    "Transisi KUHP lama → KUHP baru teridentifikasi dan telah "
+                    "diselesaikan secara temporal."
+                )
         if missing:
             summary_notes.append(f"Isu hukum yang belum terpenuhi bukti: {', '.join(missing[:3])}.")
         if has_temporal_warning:

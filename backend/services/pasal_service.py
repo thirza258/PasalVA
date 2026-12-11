@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from core.config import get_settings
+from core.reliability import CircuitBreaker, ExternalAPIError
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,9 @@ class PasalService:
         self._last_request_time = 0.0
         self._lock = threading.Lock()
         self._session = session or self._build_session(settings.PASAL_MAX_RETRIES)
+        self._breaker = CircuitBreaker(
+            "pasal_api", failure_threshold=5, recovery_timeout_s=30.0
+        )
 
         if not self.is_configured():
             logger.warning(
@@ -90,6 +94,10 @@ class PasalService:
         url = f"{self.base_url}/{path.lstrip('/')}"
         self._throttle()
         try:
+            self._breaker.before_call()
+        except ExternalAPIError as exc:
+            raise PasalAPIError(f"Pasal API circuit is open: {exc}") from exc
+        try:
             response = self._session.get(
                 url,
                 headers={"Authorization": f"Bearer {self.api_key}"},
@@ -97,8 +105,10 @@ class PasalService:
                 timeout=self.timeout,
             )
             response.raise_for_status()
+            self._breaker.record_success()
             return response.json()
         except requests.exceptions.RequestException as exc:
+            self._breaker.record_failure()
             raise PasalAPIError(f"Pasal API request to {url} failed: {exc}") from exc
         except ValueError as exc:
             raise PasalAPIError(f"Pasal API returned non-JSON from {url}: {exc}") from exc

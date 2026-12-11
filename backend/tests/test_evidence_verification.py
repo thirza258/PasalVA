@@ -33,7 +33,10 @@ class TestLegalEvidenceVerifier:
         assert report.temporal_validity == "outdated_warning"
         assert len(report.source_conflicts) > 0
         assert any(c["type"] == "LEX_POSTERIOR" for c in report.source_conflicts)
-        assert report.evidence_status == "conflicting"
+        # The transition is disclosed with a known resolution, so it must not
+        # be treated as an unresolved conflict that forces abstention.
+        assert all(c.get("resolved") for c in report.source_conflicts)
+        assert report.evidence_status != "conflicting"
 
     def test_sufficient_evidence_for_active_law(self):
         verifier = LegalEvidenceVerifier()

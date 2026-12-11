@@ -18,10 +18,33 @@ The voice assistant interface remains available as an optional accessibility too
 - **Multi-Agent Reasoning**:
   - **Researcher Agent**: Gathers statutory provisions, implementing regulations, and precedents.
   - **Auditor Agent**: Checks citations, confirms amendment/revocation status, flags unsupported claims.
-  - **Adjudicator Agent**: Synthesizes verified evidence into an 8-part structured Indonesian legal opinion with claim-level citations.
+  - **Adjudicator Agent**: Synthesizes verified evidence into an 10-section structured Indonesian legal opinion with claim-level citations, citation validation, and explicit abstention.
 - **Indonesian Legal RAG Benchmark (ILR-Bench)**: Evaluates retrieval quality (Recall@K, MRR), citation precision, temporal validity detection, and abstention on insufficient evidence.
 
 ---
+
+## 🧭 PasalVA 2.0 Workspace
+
+The frontend is a unified legal research workspace rather than a chat template:
+
+- **Overview** — live corpus, graph, retrieval and ingestion health.
+- **Legal Research** — query builder, ten-stage pipeline timeline, structured ten-section opinion, clickable citations and an evidence inspector.
+- **Document Explorer** — Instrument → Chapter → Article → Paragraph navigation, filters, source provenance, version history and comparison mode.
+- **Knowledge Graph** — zoom/pan, relation and domain filters, shortest path, amendment chains, node/edge provenance, demonstration-data badges.
+- **Compliance** — scenario and contract-clause analysis with Critical/High/Medium/Low/Informational risk findings.
+- **History** — persistent sessions with notes, projects, comparison, Markdown export and exact corpus/model snapshots.
+- **Benchmark** — ILR-Bench retrieval and answer metrics, per-category results, run history, comparison and regression gates.
+- **Operations** — data sources, ingestion dashboard, pipeline monitoring, model configuration and documentation.
+- **Themes/accessibility** — light/dark modes, keyboard focus, responsive layout and an optional voice panel.
+
+Every pipeline stage is independently executable and observable:
+
+```
+Input validation → Query Understanding → Issue Decomposition → Research Planning
+→ Hybrid Retrieval → Hierarchical Retrieval → Graph Expansion → Evidence Fusion
+→ Temporal/Legal Validity → Multi-Agent Review → Answer Synthesis
+→ Deterministic Citation Validation → Guardrails (abstain if evidence is insufficient)
+```
 
 ## 🏗️ Architecture
 
@@ -50,7 +73,7 @@ User Legal Question
 [Stage 6] Multi-Agent Reasoning: Researcher ➔ Auditor ➔ Adjudicator
                                │
                                ▼
-[Stage 7] Verified 8-Part Legal Opinion with Claim-Level Citations
+[Stage 7] Verified 10-Section Legal Opinion + Deterministic Citation Validation
 ```
 
 ---
@@ -96,14 +119,24 @@ python -m venv .venv
 source .venv/bin/activate            # On Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
 
-# Run the comprehensive test suite (368+ unit & integration tests)
+# Run the comprehensive test suite (404+ unit & integration tests)
 pytest backend/tests
 
 # Start FastAPI backend
 cd backend && uvicorn server:app --reload --port 8000
 ```
 
-### 3. Frontend Setup
+### 3. Administrative endpoints
+
+Ingestion and provider-test endpoints are protected. Configure a long random key:
+
+```env
+ADMIN_API_KEY=replace-with-a-long-random-secret
+```
+
+then send it as `X-Admin-Key`, or enter it under **Pengaturan / Sumber Data** in the UI. Without a configured key those endpoints return 503 rather than opening up.
+
+### 4. Frontend Setup
 
 ```bash
 cd frontend
@@ -118,7 +151,7 @@ npm run dev       # Start development server at http://localhost:5173
 
 ### Legal Intelligence Routes (`/legal` or `/api/v1/legal`)
 
-- `POST /legal/analyze`: End-to-end multi-agent legal reasoning producing an 8-part structured answer, claim citations, temporal validity audit, and stage-by-stage agent trace.
+- `POST /legal/analyze`: End-to-end multi-agent legal reasoning producing a 10-section structured answer, evidence inspector payload, citation validation, temporal validity audit, and a 10-stage trace.
 - `POST /legal/plan`: Query understanding and subtask research plan.
 - `GET /legal/graph`: Indonesian Legal Knowledge Graph nodes, edges, and statistics for interactive visualization.
 - `GET /legal/documents`: Hierarchical statutory browser (laws, chapters, articles, paragraphs, status badges).
@@ -175,7 +208,7 @@ docker compose --profile local-heavy up -d --build
 
 ## 🧪 Testing
 
-The repository features 368+ comprehensive unit and regression tests covering all multi-agent stages, hierarchical retrieval, knowledge graph traversal, and tokenization without requiring any GPU or local model weights:
+The repository features 404+ comprehensive unit and regression tests covering all multi-agent stages, hierarchical retrieval, knowledge graph traversal, and tokenization without requiring any GPU or local model weights:
 
 ```bash
 pytest backend/tests
@@ -261,36 +294,64 @@ Full explanation, including why each parameter is what it is, in
 | `POST` | `/chat/tts` | Synthesize Indonesian speech from text |
 | `GET` | `/chat/health` | Vector store, model and API-key status |
 | `GET` | `/health` | Liveness probe (does not construct the pipeline) |
+| `GET` | `/ready` | Dependency readiness, separate from liveness |
+| `POST` | `/api/v1/legal/analyze` | Evidence-backed research with validated stage contracts |
+| `POST` | `/api/v1/legal/plan` | Query understanding and research plan |
+| `POST` | `/api/v1/legal/compliance` | Structured compliance risk analysis |
+| `GET` | `/api/v1/legal/documents` | Filterable hierarchical document explorer |
+| `GET` | `/api/v1/legal/graph` | Knowledge graph with provenance and validation |
+| `POST` | `/api/v1/legal/benchmark/run` | Reproducible ILR-Bench run |
+| `GET` | `/api/v1/history` | Persisted research sessions and projects |
+| `GET` | `/api/v1/legal/overview` | Live platform statistics |
+| `GET` | `/api/v1/legal/monitoring` | Pipeline, request and stage metrics |
+| `POST` | `/api/v1/admin/ingestion/documents` | Versioned ingestion (requires `X-Admin-Key`) |
 
 ## Project layout
 
 ```
 backend/
-├── api/routes/chat.py        HTTP endpoints
+├── api/routes/
+│   ├── legal.py              research, documents, graph, compliance, benchmark
+│   ├── history.py            persistent sessions and projects
+│   ├── admin.py              authenticated ingestion and provider tests
+│   └── chat.py               legacy text/voice accessibility routes
 ├── core/
 │   ├── config.py             all settings
-│   ├── deps.py               lazy singletons for dependency injection
-│   └── app_pipeline.py       retrieve → evaluate → correct → generate
+│   ├── pipeline.py           ten-stage contracts, timeouts, fallback policy
+│   ├── reliability.py        classified errors, retries, circuit breakers
+│   ├── observability.py      request/execution trace store
+│   ├── security.py           admin auth and rate limiting
+│   └── deps.py               lazy singletons for dependency injection
 ├── services/
-│   ├── chroma_service.py     vector store
-│   ├── embedding_service.py  the one place vectors are produced
-│   ├── rag_service.py        dense + sparse retrievers
-│   ├── pipeline_service.py   RRF fusion + reranking
-│   ├── evaluator_service.py  CRAG verdicts
-│   ├── llm_service.py        prompting and generation
-│   ├── pasal_service.py      pasal.id API client
-│   └── speech_service.py     Whisper + MMS-TTS
-├── seed/
-│   ├── inject_data.py        corpus ingestion
-│   ├── fetch_corpus.py       build a corpus from pasal.id
-│   └── data/                 bundled sample corpus
+│   ├── legal_intelligence_service.py  ten-stage orchestration
+│   ├── legal_agents.py       query understanding, planning, researcher, auditor/adjudicator
+│   ├── evidence_assessment.py         sufficient/insufficient/conflicting
+│   ├── temporal_verification.py       historical state as of research date
+│   ├── citation_validator.py          deterministic post-generation validation
+│   ├── answer_guardrails.py           abstention and legal-answer policy
+│   ├── ingestion_service.py           versioning, parsing, SSRF-safe ingestion
+│   ├── history_service.py             sessions, projects, notes, exports
+│   ├── model_registry.py              role/provider/cost configuration
+│   ├── benchmark_service.py           ILR-Bench persistence and regression gates
+│   ├── hierarchical_retriever.py      LawRAG hierarchy and comparisons
+│   ├── legal_graph.py                 provenance-aware graph + validation
+│   ├── chroma_service.py              vector store
+│   ├── rag_service.py                 legal dense + sparse retrievers
+│   ├── pipeline_service.py            RRF fusion + reranking
+│   └── speech_service.py              Whisper + MMS-TTS
+├── seed/                     corpus ingestion and sample data
 ├── scripts/calibrate_thresholds.py
-└── tests/                    336 tests (323 need no heavy deps)
+└── tests/                    404 tests (all CPU-only by default)
 
 frontend/src/
+├── App.jsx                   unified shell, themes, responsive navigation
+├── pages/                    overview, research, documents, graph, compliance,
+│                             history, benchmark, sources, monitoring, models,
+│                             settings, documentation
+├── components/layout/        sidebar, top bar, voice accessibility panel
+├── components/ui/            design system primitives, markdown, icons, toasts
 ├── lib/api.js                the only place the backend URL appears
-├── hooks/                    useChat, useVoiceAgent, useSpeechSynthesis
-└── component/Chatbot/
+└── hooks/                    async data, persistence, voice, speech
 ```
 
 ## Troubleshooting

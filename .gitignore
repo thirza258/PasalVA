@@ -23,3 +23,7 @@ test.ipynb
 # Node
 node_modules/
 dist/
+
+# Runtime research history, ingestion and benchmark snapshots
+/data/
+/backend/data/
