@@ -29,22 +29,34 @@ export default function Sidebar({
   const body = (
     <>
       <div className={`flex items-center gap-3 px-3 pb-5 pt-4 ${collapsed ? "justify-center" : ""}`}>
-        <div
-          className="h-9 w-9 rounded-xl flex items-center justify-center text-base font-bold shrink-0"
-          style={{ background: "color-mix(in srgb, var(--accent) 20%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 32%, transparent)" }}
+        <a
+          href="/"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate("landing");
+            closeMobile?.();
+          }}
+          className={`flex min-w-0 items-center gap-3 ${collapsed ? "justify-center" : ""}`}
+          style={{ textDecoration: "none" }}
+          aria-label="PasalVA — beranda"
         >
-          §
-        </div>
-        {!collapsed && (
-          <div className="min-w-0">
-            <div className="text-sm font-bold tracking-wide" style={{ color: "var(--navy-ink)" }}>
-              PasalVA
-            </div>
-            <div className="text-[10px] font-medium tracking-wide" style={{ color: "var(--navy-muted)" }}>
-              Legal Intelligence 2.0
-            </div>
+          <div
+            className="h-9 w-9 rounded-xl flex items-center justify-center text-base font-bold shrink-0"
+            style={{ background: "color-mix(in srgb, var(--accent) 20%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 32%, transparent)" }}
+          >
+            §
           </div>
-        )}
+          {!collapsed && (
+            <div className="min-w-0">
+              <div className="text-sm font-bold tracking-wide" style={{ color: "var(--navy-ink)" }}>
+                PasalVA
+              </div>
+              <div className="text-[10px] font-medium tracking-wide" style={{ color: "var(--navy-muted)" }}>
+                Legal Intelligence 2.0
+              </div>
+            </div>
+          )}
+        </a>
         <button
           type="button"
           onClick={closeMobile}

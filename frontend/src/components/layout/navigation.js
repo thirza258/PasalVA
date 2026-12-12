@@ -20,7 +20,8 @@ export const SECONDARY_NAV = [
 // serves index.html for these paths, the app reads the pathname on load, and
 // pushState keeps the address bar shareable without a router dependency.
 export const PAGE_PATHS = {
-  overview: "/",
+  landing: "/",
+  overview: "/overview",
   research: "/research",
   documents: "/documents",
   graph: "/graph",
@@ -35,9 +36,12 @@ export const PAGE_PATHS = {
   documentation: "/documentation",
 };
 
-export const PAGE_LABELS = Object.fromEntries(
-  [...PRIMARY_NAV, ...SECONDARY_NAV].map((item) => [item.id, item.label]),
-);
+export const PAGE_LABELS = {
+  landing: "Beranda",
+  ...Object.fromEntries(
+    [...PRIMARY_NAV, ...SECONDARY_NAV].map((item) => [item.id, item.label]),
+  ),
+};
 
 const PATH_PAGES = Object.fromEntries(
   Object.entries(PAGE_PATHS).map(([page, path]) => [path, page]),

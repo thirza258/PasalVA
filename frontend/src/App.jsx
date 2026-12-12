@@ -9,6 +9,7 @@ import { useAsyncData } from "./hooks/useAsyncData";
 import { useLocalStorageState } from "./hooks/useLocalStorageState";
 import { getReadiness } from "./lib/api";
 import OverviewPage from "./pages/OverviewPage";
+import LandingPage from "./pages/LandingPage";
 import ResearchPage from "./pages/ResearchPage";
 import DocumentsPage from "./pages/DocumentsPage";
 import GraphPage from "./pages/GraphPage";
@@ -63,9 +64,9 @@ class AppErrorBoundary extends React.Component {
 }
 
 function AppContent() {
-  const [activePage, setActivePage] = useState(() => pageFromPath(window.location.pathname) || "overview");
+  const [activePage, setActivePage] = useState(() => pageFromPath(window.location.pathname) || "landing");
   const [pageParams, setPageParams] = useState({});
-  const [theme, setTheme] = useLocalStorageState("pasalva.theme", null);
+  const [theme, setTheme] = useLocalStorageState("pasalva.theme", "dark");
   const [collapsed, setCollapsed] = useLocalStorageState("pasalva.sidebarCollapsed", false);
   const [preferences, setPreferences] = useLocalStorageState("pasalva.preferences", DEFAULT_PREFERENCES);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -80,12 +81,8 @@ function AppContent() {
   }, [readiness.data, readiness.error]);
 
   useEffect(() => {
-    const resolved =
-      theme === "dark" || theme === "light"
-        ? theme
-        : window.matchMedia?.("(prefers-color-scheme: dark)")?.matches
-          ? "dark"
-          : "light";
+    // Dark graphite is the default; an explicit stored choice always wins.
+    const resolved = theme === "light" ? "light" : "dark";
     document.documentElement.classList.toggle("dark", resolved === "dark");
     document.documentElement.dataset.theme = resolved;
     if (theme !== resolved) setTheme(resolved);
@@ -125,17 +122,17 @@ function AppContent() {
   // direct visits to a section URL (nginx serves index.html for these paths).
   useEffect(() => {
     const syncFromLocation = () => {
-      setActivePage(pageFromPath(window.location.pathname) || "overview");
+      setActivePage(pageFromPath(window.location.pathname) || "landing");
       setPageParams({});
       setMobileOpen(false);
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("popstate", syncFromLocation);
 
-    // Unknown paths render the overview; give them a canonical URL instead of
-    // leaving a soft-404 path in the address bar.
+    // Unknown paths render the landing page; give them a canonical URL instead
+    // of leaving a soft-404 path in the address bar.
     if (!pageFromPath(window.location.pathname)) {
-      window.history.replaceState({ page: "overview" }, "", "/");
+      window.history.replaceState({ page: "landing" }, "", "/");
     }
     return () => window.removeEventListener("popstate", syncFromLocation);
   }, []);
@@ -151,16 +148,23 @@ function AppContent() {
   }, [activePage]);
 
   const toggleTheme = useCallback(() => {
-    setTheme((current) => {
-      const resolved = current || (window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light");
-      return resolved === "dark" ? "light" : "dark";
-    });
+    setTheme((current) => (current === "light" ? "dark" : "light"));
   }, [setTheme]);
 
   const mergedPreferences = useMemo(
     () => ({ ...DEFAULT_PREFERENCES, ...(preferences || {}) }),
     [preferences],
   );
+
+  if (activePage === "landing") {
+    return (
+      <LandingPage
+        navigate={navigate}
+        theme={theme === "light" ? "light" : "dark"}
+        toggleTheme={toggleTheme}
+      />
+    );
+  }
 
   const page = (() => {
     switch (activePage) {
@@ -192,7 +196,7 @@ function AppContent() {
       case "settings":
         return (
           <SettingsPage
-            theme={theme || "light"}
+            theme={theme || "dark"}
             toggleTheme={toggleTheme}
             preferences={mergedPreferences}
             setPreferences={setPreferences}
