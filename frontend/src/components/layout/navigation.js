@@ -25,7 +25,8 @@ export const PAGE_PATHS = {
   documents: "/documents",
   graph: "/graph",
   compliance: "/compliance",
-  history: "/history",
+  // `/history` is reserved by the nginx proxy for the history API.
+  history: "/research-history",
   benchmark: "/benchmark",
   sources: "/sources",
   monitoring: "/monitoring",
