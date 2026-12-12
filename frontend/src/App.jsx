@@ -255,6 +255,19 @@ function AppContent() {
               Terms of Service
             </a>
           </div>
+          <div className="mt-1">
+            This project is under{" "}
+            <a
+              href="https://nevatal.id"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold hover:underline"
+              style={{ color: "var(--muted)" }}
+            >
+              nevatal.id
+            </a>{" "}
+            for educational purposes.
+          </div>
           <div className="mt-1">Evidence first, reasoning second, conclusions last · Bukan pengganti nasihat hukum profesional</div>
         </footer>
       </div>

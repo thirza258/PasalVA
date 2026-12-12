@@ -612,6 +612,13 @@ export default function LandingPage({ navigate, theme, toggleTheme }) {
                 Workspace riset hukum Indonesia dengan retrieval hierarkis, graf pengetahuan, dan
                 validasi sitasi.
               </p>
+              <p className="landing-footer-parent">
+                This project is under{" "}
+                <a href="https://nevatal.id" target="_blank" rel="noopener noreferrer">
+                  nevatal.id
+                </a>{" "}
+                for educational purposes.
+              </p>
             </div>
             <div>
               <h4>Workspace</h4>
