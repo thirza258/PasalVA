@@ -142,7 +142,12 @@ function AppContent() {
 
   useEffect(() => {
     const label = PAGE_LABELS[activePage] || PAGE_LABELS.overview;
+    const path = pathForPage(activePage);
     document.title = `${label} — PasalVA · Indonesian Legal Intelligence`;
+    document.getElementById("canonical-link")?.setAttribute(
+      "href",
+      `https://law.nevatal.id${path}`,
+    );
   }, [activePage]);
 
   const toggleTheme = useCallback(() => {
