@@ -15,3 +15,46 @@ export const SECONDARY_NAV = [
   { id: "settings", label: "Pengaturan", icon: "settings" },
   { id: "documentation", label: "Dokumentasi", icon: "book" },
 ];
+
+// Real URLs for each workspace section. The app is still a single page: nginx
+// serves index.html for these paths, the app reads the pathname on load, and
+// pushState keeps the address bar shareable without a router dependency.
+export const PAGE_PATHS = {
+  overview: "/",
+  research: "/research",
+  documents: "/documents",
+  graph: "/graph",
+  compliance: "/compliance",
+  history: "/history",
+  benchmark: "/benchmark",
+  sources: "/sources",
+  monitoring: "/monitoring",
+  models: "/models",
+  settings: "/settings",
+  documentation: "/documentation",
+};
+
+export const PAGE_LABELS = Object.fromEntries(
+  [...PRIMARY_NAV, ...SECONDARY_NAV].map((item) => [item.id, item.label]),
+);
+
+const PATH_PAGES = Object.fromEntries(
+  Object.entries(PAGE_PATHS).map(([page, path]) => [path, page]),
+);
+
+/** Normalize a pathname: drop a trailing slash and the empty root. */
+export function normalizePath(pathname) {
+  const path = (pathname || "/").split("?")[0].split("#")[0];
+  const trimmed = path.replace(/\/+$/, "");
+  return trimmed || "/";
+}
+
+/** Resolve a pathname to a page id, or null when the path is unknown. */
+export function pageFromPath(pathname) {
+  return PATH_PAGES[normalizePath(pathname)] || null;
+}
+
+/** Resolve a page id to its canonical path. */
+export function pathForPage(page) {
+  return PAGE_PATHS[page] || "/";
+}

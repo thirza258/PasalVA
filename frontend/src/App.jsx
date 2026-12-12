@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Sidebar from "./components/layout/Sidebar";
-import { PRIMARY_NAV } from "./components/layout/navigation";
+import { PAGE_LABELS, PRIMARY_NAV, pageFromPath, pathForPage } from "./components/layout/navigation";
 import TopBar from "./components/layout/TopBar";
 import VoicePanel from "./components/layout/VoicePanel";
 import Icon from "./components/ui/Icon";
@@ -63,7 +63,7 @@ class AppErrorBoundary extends React.Component {
 }
 
 function AppContent() {
-  const [activePage, setActivePage] = useState("overview");
+  const [activePage, setActivePage] = useState(() => pageFromPath(window.location.pathname) || "overview");
   const [pageParams, setPageParams] = useState({});
   const [theme, setTheme] = useLocalStorageState("pasalva.theme", null);
   const [collapsed, setCollapsed] = useLocalStorageState("pasalva.sidebarCollapsed", false);
@@ -112,7 +112,38 @@ function AppContent() {
     setPageParams(params);
     setMobileOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
+
+    const path = pathForPage(page);
+    if (window.location.pathname !== path) {
+      window.history.pushState({ page }, "", path);
+    } else {
+      window.history.replaceState({ page }, "", path);
+    }
   }, []);
+
+  // Keep the workspace in sync with the address bar: browser back/forward and
+  // direct visits to a section URL (nginx serves index.html for these paths).
+  useEffect(() => {
+    const syncFromLocation = () => {
+      setActivePage(pageFromPath(window.location.pathname) || "overview");
+      setPageParams({});
+      setMobileOpen(false);
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("popstate", syncFromLocation);
+
+    // Unknown paths render the overview; give them a canonical URL instead of
+    // leaving a soft-404 path in the address bar.
+    if (!pageFromPath(window.location.pathname)) {
+      window.history.replaceState({ page: "overview" }, "", "/");
+    }
+    return () => window.removeEventListener("popstate", syncFromLocation);
+  }, []);
+
+  useEffect(() => {
+    const label = PAGE_LABELS[activePage] || PAGE_LABELS.overview;
+    document.title = `${label} — PasalVA · Indonesian Legal Intelligence`;
+  }, [activePage]);
 
   const toggleTheme = useCallback(() => {
     setTheme((current) => {
