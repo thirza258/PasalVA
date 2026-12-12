@@ -1,15 +1,19 @@
 """Unit tests for OpenRouter Client and LangChain Adapter."""
 
 import json
+import random
 from unittest.mock import MagicMock, patch
 from pydantic import BaseModel
 import requests
 
 from services.openrouter_client import (
     DEFAULT_FREE_MODEL,
+    DEFAULT_FREE_MODELS,
+    FreeModelPool,
     OpenRouterChatAdapter,
     OpenRouterClient,
     clean_json_text,
+    parse_free_models,
 )
 
 
@@ -85,6 +89,95 @@ class TestOpenRouterClient:
         with patch("time.sleep", return_value=None):
             res = client.chat_completion([{"role": "user", "content": "tes"}])
         assert res == "Selesai setelah retry."
+
+
+class TestFreeModelShuffle:
+    def test_parse_free_models_keeps_default_first_and_dedupes(self):
+        assert parse_free_models("a:free, b:free, a:free", "c:free") == [
+            "c:free",
+            "a:free",
+            "b:free",
+        ]
+
+    def test_pool_uses_every_model_once_per_cycle(self):
+        pool = FreeModelPool(["m1:free", "m2:free", "m3:free"], rng=random.Random(7))
+        first_cycle = [pool.next() for _ in range(3)]
+        assert sorted(first_cycle) == ["m1:free", "m2:free", "m3:free"]
+        # A new cycle is reshuffled and never starts with the previous pick.
+        assert pool.next() != first_cycle[-1]
+
+    @patch("requests.post")
+    def test_client_shuffles_models_across_calls(self, mock_post):
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {
+            "choices": [{"message": {"content": "ok"}}]
+        }
+        mock_post.return_value = ok_resp
+
+        client = OpenRouterClient(
+            api_key="test-key",
+            max_retries=2,
+            model_pool=["m1:free", "m2:free", "m3:free"],
+            rng=random.Random(3),
+        )
+        assert client.shuffle_models is True
+        for _ in range(3):
+            assert client.chat_completion([{"role": "user", "content": "tes"}]) == "ok"
+
+        used = [call.kwargs["json"]["model"] for call in mock_post.call_args_list]
+        assert sorted(used) == ["m1:free", "m2:free", "m3:free"]
+        assert client.last_call_metadata["model_shuffled"] is True
+        assert client.last_call_metadata["model_pool_size"] == 3
+
+    @patch("requests.post")
+    def test_429_rotates_to_the_next_free_model(self, mock_post):
+        err_resp = MagicMock()
+        err_resp.status_code = 429
+        err_resp.text = "Rate limited"
+
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {
+            "choices": [{"message": {"content": "Selesai setelah rotasi."}}]
+        }
+        mock_post.side_effect = [err_resp, ok_resp]
+
+        client = OpenRouterClient(
+            api_key="test-key",
+            max_retries=2,
+            model_pool=["m1:free", "m2:free"],
+            rng=random.Random(1),
+        )
+        with patch("time.sleep", return_value=None):
+            result = client.chat_completion([{"role": "user", "content": "tes"}])
+
+        assert result == "Selesai setelah rotasi."
+        used = [call.kwargs["json"]["model"] for call in mock_post.call_args_list]
+        assert len(used) == 2
+        assert used[0] != used[1]
+
+    @patch("requests.post")
+    def test_explicit_role_model_stays_pinned(self, mock_post):
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {
+            "choices": [{"message": {"content": "ok"}}]
+        }
+        mock_post.return_value = ok_resp
+
+        client = OpenRouterClient(api_key="test-key", default_model="pinned:free")
+        assert client.shuffle_models is False
+        assert client.model_pool is None
+
+        client.chat_completion([{"role": "user", "content": "tes"}])
+        assert mock_post.call_args.kwargs["json"]["model"] == "pinned:free"
+
+    def test_default_model_is_always_in_the_configured_pool(self):
+        assert DEFAULT_FREE_MODEL in DEFAULT_FREE_MODELS
+        client = OpenRouterClient(api_key="test-key", shuffle_models=True)
+        assert client.model_pool is not None
+        assert DEFAULT_FREE_MODEL in client.model_pool.models
 
 
 class TestOpenRouterChatAdapter:

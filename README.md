@@ -109,7 +109,10 @@ To use OpenRouter free models for orchestration, set your key in `.env`:
 LLM_PROVIDER=openrouter
 OPENROUTER_API_KEY=your_openrouter_key_here
 OPENROUTER_MODEL=meta-llama/llama-3.3-70b-instruct:free
+OPENROUTER_FREE_MODELS=meta-llama/llama-3.3-70b-instruct:free,google/gemini-2.0-flash-exp:free,deepseek/deepseek-r1:free
+OPENROUTER_SHUFFLE_FREE_MODELS=true
 ```
+The backend shuffles the `OPENROUTER_FREE_MODELS` pool on every call and rotates to the next free model on `429`/`400`/`404`, so a single model's rate limit or retirement does not stall the pipeline. `OPENROUTER_MODEL` is always included in the pool; set `OPENROUTER_SHUFFLE_FREE_MODELS=false` to pin that one model. Per-role overrides (`OPENROUTER_PLANNER_MODEL`, etc.) stay pinned.
 *(Note: If no API key is set, the system runs with an intelligent deterministic legal fallback for offline testing and development).*
 
 ### 2. Backend Setup & Tests

@@ -139,7 +139,19 @@ export default function ModelsPage() {
               {roles.map((role) => (
                 <tr key={role.role}>
                   <td className="font-semibold" style={{ color: "var(--ink-soft)" }}>{titleCase(role.role)}</td>
-                  <td className="font-mono text-[10px]">{role.model}</td>
+                  <td className="font-mono text-[10px]">
+                    {role.shuffle_models ? (
+                      <span
+                        className="inline-flex items-center gap-1.5"
+                        title={(role.available_models || []).join("\n")}
+                      >
+                        auto · {(role.available_models || []).length} model gratis
+                        <Badge tone="accent">shuffle</Badge>
+                      </span>
+                    ) : (
+                      role.model
+                    )}
+                  </td>
                   <td>{role.provider}</td>
                   <td>{role.timeout_s}s</td>
                   <td>{role.max_retries}</td>

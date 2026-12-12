@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.config import get_settings
+from services.openrouter_client import parse_free_models
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,8 @@ class ModelRoleConfiguration:
     api_key_env: Optional[str] = None
     configured: bool = False
     fallback_roles: List[str] = field(default_factory=list)
+    available_models: List[str] = field(default_factory=list)
+    shuffle_models: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -63,6 +66,8 @@ class ModelRoleConfiguration:
             "api_key_env": self.api_key_env,
             "configured": self.configured,
             "fallback_roles": self.fallback_roles,
+            "available_models": self.available_models,
+            "shuffle_models": self.shuffle_models,
         }
 
 
@@ -91,6 +96,16 @@ class ModelRegistry:
             or (provider == "openai_compatible" and bool(s.OPENAI_COMPATIBLE_API_KEY.strip()))
             or provider == "ollama"
         )
+        free_models = (
+            parse_free_models(s.OPENROUTER_FREE_MODELS, default_model)
+            if provider == "openrouter"
+            else []
+        )
+        shuffle_enabled = (
+            provider == "openrouter"
+            and bool(s.OPENROUTER_SHUFFLE_FREE_MODELS)
+            and len(free_models) > 1
+        )
         roles: List[ModelRoleConfiguration] = []
         for role, setting_name in ROLE_SETTINGS.items():
             if role in {"embedding", "reranker"}:
@@ -107,6 +122,7 @@ class ModelRegistry:
                         max_tokens=0,
                         configured=True,
                         fallback_roles=["local"],
+                        available_models=[model],
                     )
                 )
                 continue
@@ -114,6 +130,7 @@ class ModelRegistry:
                 model = getattr(s, setting_name, "") or default_model
             else:
                 model = default_model
+            role_shuffle = shuffle_enabled and model == default_model
             roles.append(
                 ModelRoleConfiguration(
                     role=role,
@@ -130,6 +147,8 @@ class ModelRegistry:
                     }.get(provider),
                     configured=configured,
                     fallback_roles=["mock"] if provider != "mock" else [],
+                    available_models=free_models if role_shuffle else [model],
+                    shuffle_models=role_shuffle,
                 )
             )
         return roles
@@ -183,7 +202,10 @@ class ModelRegistry:
         if not config:
             return {"role": role, "estimated_usd": 0.0, "note": "unknown role"}
         price = PRICE_PER_MILLION.get(config.model)
-        if price is None:
+        if config.model.endswith(":free"):
+            price = {"input": 0.0, "output": 0.0}
+            note = "Model gratis OpenRouter; tidak ada biaya inferensi."
+        elif price is None:
             price = {"input": 0.0, "output": 0.0}
             note = "Harga model tidak terdaftar; estimasi 0 dan tidak boleh dijadikan dasar penagihan."
         else:

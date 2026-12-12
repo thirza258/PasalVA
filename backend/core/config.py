@@ -92,6 +92,17 @@ class Settings(BaseSettings):
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
     # Default free model from OpenRouter for legal intelligence orchestration
     OPENROUTER_MODEL: str = "meta-llama/llama-3.3-70b-instruct:free"
+    # Free tier models are rotated per call so one model's rate limit does not
+    # stall the whole pipeline. Comma-separated; the default model is always
+    # included. Set OPENROUTER_SHUFFLE_FREE_MODELS=false to pin OPENROUTER_MODEL.
+    OPENROUTER_FREE_MODELS: str = (
+        "meta-llama/llama-3.3-70b-instruct:free,"
+        "google/gemini-2.0-flash-exp:free,"
+        "deepseek/deepseek-r1:free,"
+        "qwen/qwen-2.5-72b-instruct:free,"
+        "mistralai/mistral-small-3.1-24b-instruct:free"
+    )
+    OPENROUTER_SHUFFLE_FREE_MODELS: bool = True
     OPENROUTER_PLANNER_MODEL: str = ""
     OPENROUTER_RESEARCHER_MODEL: str = ""
     OPENROUTER_AUDITOR_MODEL: str = ""

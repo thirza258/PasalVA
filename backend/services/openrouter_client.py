@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import threading
 import time
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional, Sequence, Type, TypeVar
 import requests
 
 from pydantic import BaseModel
@@ -24,6 +26,69 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 DEFAULT_FREE_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
+
+# Curated free-tier fallbacks. Operators can override the whole list with
+# OPENROUTER_FREE_MODELS; the configured default model is always included.
+DEFAULT_FREE_MODELS: List[str] = [
+    DEFAULT_FREE_MODEL,
+    "google/gemini-2.0-flash-exp:free",
+    "deepseek/deepseek-r1:free",
+    "qwen/qwen-2.5-72b-instruct:free",
+    "mistralai/mistral-small-3.1-24b-instruct:free",
+]
+
+
+def parse_free_models(raw: Optional[str], default_model: Optional[str] = None) -> List[str]:
+    """Parse a comma-separated model list, dedupe it, and keep the default."""
+    models: List[str] = []
+    if default_model and default_model.strip():
+        models.append(default_model.strip())
+    for candidate in (raw or "").split(","):
+        model = candidate.strip()
+        if model and model not in models:
+            models.append(model)
+    return models
+
+
+class FreeModelPool:
+    """Thread-safe shuffled rotation over OpenRouter free model ids.
+
+    Every full cycle is reshuffled, so load is spread across the pool rather
+    than replaying one fixed order. Consecutive picks never repeat when the pool
+    has more than one entry.
+    """
+
+    def __init__(self, models: Sequence[str], *, rng: Optional[random.Random] = None):
+        self._models = list(dict.fromkeys(m.strip() for m in models if m and m.strip()))
+        if not self._models:
+            raise ValueError("FreeModelPool requires at least one model")
+        self._rng = rng or random.Random()
+        self._lock = threading.Lock()
+        self._queue: Deque[str] = deque()
+        self._last: Optional[str] = None
+        self._refill_locked()
+
+    @property
+    def models(self) -> List[str]:
+        return list(self._models)
+
+    def __len__(self) -> int:
+        return len(self._models)
+
+    def _refill_locked(self) -> None:
+        shuffled = list(self._models)
+        self._rng.shuffle(shuffled)
+        if len(shuffled) > 1 and shuffled[0] == self._last:
+            shuffled[0], shuffled[1] = shuffled[1], shuffled[0]
+        self._queue.extend(shuffled)
+
+    def next(self) -> str:
+        with self._lock:
+            if not self._queue:
+                self._refill_locked()
+            model = self._queue.popleft()
+            self._last = model
+            return model
 
 
 def clean_json_text(text: str) -> str:
@@ -47,6 +112,9 @@ class OpenRouterClient:
         default_model: Optional[str] = None,
         timeout: Optional[int] = None,
         max_retries: Optional[int] = None,
+        shuffle_models: Optional[bool] = None,
+        model_pool: Optional[Sequence[str]] = None,
+        rng: Optional[random.Random] = None,
     ):
         settings = get_settings()
         self.provider = settings.LLM_PROVIDER
@@ -87,6 +155,38 @@ class OpenRouterClient:
             )
         self.timeout = timeout or settings.OPENROUTER_TIMEOUT
         self.max_retries = max_retries or settings.OPENROUTER_MAX_RETRIES
+
+        # An explicit default_model is a deliberate pin (role override), so
+        # shuffling is opt-in unless the caller passes a pool explicitly.
+        if shuffle_models is None:
+            shuffle_models = bool(
+                getattr(settings, "OPENROUTER_SHUFFLE_FREE_MODELS", False)
+            ) and default_model is None
+        self.shuffle_models = bool(shuffle_models and self.provider == "openrouter")
+        self.model_pool: Optional[FreeModelPool] = None
+        if self.shuffle_models:
+            if model_pool is not None:
+                candidates = list(model_pool)
+            else:
+                raw = getattr(settings, "OPENROUTER_FREE_MODELS", "") or ",".join(
+                    DEFAULT_FREE_MODELS
+                )
+                candidates = parse_free_models(raw, self.default_model)
+            deduped = list(
+                dict.fromkeys(m.strip() for m in candidates if m and m.strip())
+            )
+            if (
+                model_pool is None
+                and self.default_model
+                and self.default_model not in deduped
+            ):
+                deduped.insert(0, self.default_model)
+            if len(deduped) > 1:
+                self.model_pool = FreeModelPool(deduped, rng=rng)
+            else:
+                # A single model has nothing to shuffle; keep the pin.
+                self.shuffle_models = False
+
         # Execution metadata for observability; never includes prompts or keys.
         # Thread-local so concurrent requests cannot read each other's usage.
         self._call_meta = threading.local()
@@ -120,6 +220,24 @@ class OpenRouterClient:
             headers["Authorization"] = f"Bearer {self.api_key.strip()}"
         return headers
 
+    def _resolve_model(self, model: Optional[str] = None) -> str:
+        """Pick the model for the next call.
+
+        ``None`` and the configured default mean "use the shuffled free pool";
+        any other explicit value is a role pin and is left untouched.
+        """
+        if self.model_pool is None:
+            return model or self.default_model
+        if model is None or model == self.default_model:
+            return self.model_pool.next()
+        return model
+
+    def _pool_metadata(self) -> Dict[str, Any]:
+        return {
+            "model_pool_size": len(self.model_pool) if self.model_pool else 1,
+            "model_shuffled": bool(self.model_pool),
+        }
+
     def chat_completion(
         self,
         messages: List[Dict[str, str]],
@@ -129,7 +247,8 @@ class OpenRouterClient:
         response_format: Optional[Dict[str, str]] = None,
     ) -> str:
         """Call OpenRouter completions with exponential backoff retries."""
-        target_model = model or self.default_model
+        requested_model = model or self.default_model
+        target_model = requested_model
 
         if not self.is_configured:
             logger.info("LLM provider not configured; using fallback mock orchestrator")
@@ -137,6 +256,7 @@ class OpenRouterClient:
                 "provider": "mock",
                 "model": target_model,
                 "fallback": "not_configured",
+                "model_shuffled": False,
             }
             return self._mock_completion(messages, target_model)
 
@@ -148,6 +268,7 @@ class OpenRouterClient:
                 max_tokens=max_tokens,
             )
 
+        target_model = self._resolve_model(model)
         url = f"{self.base_url}/chat/completions"
         payload: Dict[str, Any] = {
             "model": target_model,
@@ -159,7 +280,13 @@ class OpenRouterClient:
             payload["response_format"] = response_format
 
         last_error = None
+        last_status: Optional[int] = None
         for attempt in range(1, self.max_retries + 1):
+            # Each retry moves to the next shuffled free model. Repeating the
+            # same model after a 429 only burns the backoff window.
+            if attempt > 1 and self.model_pool is not None:
+                target_model = self.model_pool.next()
+                payload["model"] = target_model
             try:
                 self._breaker.before_call()
             except ExternalAPIError:
@@ -168,13 +295,14 @@ class OpenRouterClient:
                     "provider": "mock",
                     "model": target_model,
                     "fallback": "circuit_open",
+                    **self._pool_metadata(),
                 }
                 return self._mock_completion(messages, target_model)
             try:
                 response = requests.post(
                     url,
                     headers=self._headers(),
-                    json=payload,
+                    json=dict(payload),
                     timeout=self.timeout,
                 )
                 if response.status_code == 200:
@@ -185,19 +313,41 @@ class OpenRouterClient:
                     self.last_call_metadata = {
                         "provider": "openrouter",
                         "model": target_model,
+                        "requested_model": requested_model,
                         "fallback": None,
                         "http_status": 200,
                         "prompt_tokens": usage.get("prompt_tokens"),
                         "completion_tokens": usage.get("completion_tokens"),
                         "total_tokens": usage.get("total_tokens"),
+                        **self._pool_metadata(),
                     }
                     if choices and "message" in choices[0]:
                         return choices[0]["message"].get("content", "").strip()
                     return ""
 
+                # A rate limit or a model that no longer exists is specific to
+                # that model id; rotate immediately without waiting.
+                if response.status_code == 429 and self.model_pool is not None:
+                    self._breaker.record_failure()
+                    last_status = response.status_code
+                    logger.warning(
+                        "OpenRouter rate limited %s; rotating to next free model",
+                        target_model,
+                    )
+                    continue
+                if response.status_code in (400, 404) and self.model_pool is not None:
+                    self._breaker.record_failure()
+                    last_status = response.status_code
+                    logger.warning(
+                        "OpenRouter model %s unavailable or rejected the request; rotating to next free model",
+                        target_model,
+                    )
+                    continue
+
                 # Rate limit (429) or transient server errors (500, 502, 503)
                 if response.status_code in (429, 500, 502, 503):
                     self._breaker.record_failure()
+                    last_status = response.status_code
                     wait_time = min(2 ** attempt, 8)
                     logger.warning(
                         "OpenRouter HTTP %d on attempt %d/%d; retrying in %ds",
@@ -220,8 +370,10 @@ class OpenRouterClient:
                 self.last_call_metadata = {
                     "provider": "mock",
                     "model": target_model,
+                    "requested_model": requested_model,
                     "fallback": f"http_{response.status_code}",
                     "upstream_error": response.text[:300],
+                    **self._pool_metadata(),
                 }
                 return self._mock_completion(messages, target_model)
 
@@ -242,8 +394,14 @@ class OpenRouterClient:
         self.last_call_metadata = {
             "provider": "mock",
             "model": target_model,
-            "fallback": "network_failure",
+            "requested_model": requested_model,
+            "fallback": (
+                "network_failure"
+                if last_error
+                else (f"http_{last_status}" if last_status else "retries_exhausted")
+            ),
             "upstream_error": type(last_error).__name__ if last_error else None,
+            **self._pool_metadata(),
         }
         return self._mock_completion(messages, target_model)
 
