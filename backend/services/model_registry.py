@@ -15,7 +15,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.config import get_settings
-from services.openrouter_client import parse_free_models
+from services.openrouter_client import (
+    DEFAULT_FREE_MODELS,
+    get_cached_free_models,
+    parse_free_models,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,11 +100,18 @@ class ModelRegistry:
             or (provider == "openai_compatible" and bool(s.OPENAI_COMPATIBLE_API_KEY.strip()))
             or provider == "ollama"
         )
-        free_models = (
-            parse_free_models(s.OPENROUTER_FREE_MODELS, default_model)
-            if provider == "openrouter"
-            else []
-        )
+        if provider == "openrouter":
+            configured_raw = str(s.OPENROUTER_FREE_MODELS or "").strip()
+            if configured_raw:
+                free_models = parse_free_models(configured_raw)
+            else:
+                # Prefer what the client discovered; never block an API route
+                # on a model-list request.
+                free_models = get_cached_free_models(s.OPENROUTER_BASE_URL) or list(
+                    DEFAULT_FREE_MODELS
+                )
+        else:
+            free_models = []
         shuffle_enabled = (
             provider == "openrouter"
             and bool(s.OPENROUTER_SHUFFLE_FREE_MODELS)

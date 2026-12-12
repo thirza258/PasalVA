@@ -25,17 +25,22 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
-DEFAULT_FREE_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
+DEFAULT_FREE_MODEL = "meta/muse-ember-1.1:free"
 
-# Curated free-tier fallbacks. Operators can override the whole list with
-# OPENROUTER_FREE_MODELS; the configured default model is always included.
+# Last-resort pool used only when discovery fails and no explicit list is
+# configured. Free model ids rotate frequently; discovery is the primary path.
 DEFAULT_FREE_MODELS: List[str] = [
-    DEFAULT_FREE_MODEL,
-    "google/gemini-2.0-flash-exp:free",
-    "deepseek/deepseek-r1:free",
-    "qwen/qwen-2.5-72b-instruct:free",
-    "mistralai/mistral-small-3.1-24b-instruct:free",
+    "meta/muse-ember-1.1:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "recursive/flint-v1.1:free",
+    "~recursive/flint-latest:free",
+    "liquid/lfm-3-1.7b:free",
 ]
+
+_FREE_MODEL_CACHE: Dict[str, tuple[float, List[str]]] = {}
+_FREE_MODEL_CACHE_LOCK = threading.Lock()
 
 
 def parse_free_models(raw: Optional[str], default_model: Optional[str] = None) -> List[str]:
@@ -48,6 +53,80 @@ def parse_free_models(raw: Optional[str], default_model: Optional[str] = None) -
         if model and model not in models:
             models.append(model)
     return models
+
+
+def _filter_free_models(entries: Sequence[Dict[str, Any]]) -> List[str]:
+    """Keep free text models that accept the parameters this client sends."""
+    models: List[str] = []
+    for entry in entries:
+        model_id = str(entry.get("id") or "")
+        if not model_id.endswith(":free"):
+            continue
+        architecture = entry.get("architecture") or {}
+        outputs = architecture.get("output_modalities") or []
+        if outputs and "text" not in outputs:
+            continue
+        params = set(entry.get("supported_parameters") or [])
+        if params:
+            # chat_completion always sends temperature and max_tokens;
+            # generate_structured also sends response_format.
+            if "temperature" not in params:
+                continue
+            if not ({"max_tokens", "max_completion_tokens"} & params):
+                continue
+            if not ({"response_format", "structured_outputs"} & params):
+                continue
+        if model_id not in models:
+            models.append(model_id)
+    return models
+
+
+def discover_free_models(
+    base_url: str,
+    api_key: Optional[str] = None,
+    *,
+    timeout: int = 10,
+    ttl_s: int = 3600,
+) -> List[str]:
+    """Discover live ``:free`` models from OpenRouter, cached per base URL."""
+    cache_key = base_url.rstrip("/")
+    now = time.time()
+    with _FREE_MODEL_CACHE_LOCK:
+        cached = _FREE_MODEL_CACHE.get(cache_key)
+        if cached and now - cached[0] < ttl_s:
+            return list(cached[1])
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+    try:
+        response = requests.get(
+            f"{cache_key}/models",
+            headers=headers,
+            timeout=timeout,
+        )
+        if response.status_code != 200:
+            logger.warning(
+                "OpenRouter model discovery failed with HTTP %d", response.status_code
+            )
+            return []
+        entries = (response.json() or {}).get("data") or []
+        models = _filter_free_models(entries)
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("OpenRouter model discovery failed: %s", exc)
+        return []
+
+    if models:
+        with _FREE_MODEL_CACHE_LOCK:
+            _FREE_MODEL_CACHE[cache_key] = (time.time(), list(models))
+    return models
+
+
+def get_cached_free_models(base_url: str) -> Optional[List[str]]:
+    """Return a previously discovered pool without making a network call."""
+    with _FREE_MODEL_CACHE_LOCK:
+        cached = _FREE_MODEL_CACHE.get(base_url.rstrip("/"))
+        return list(cached[1]) if cached else None
 
 
 class FreeModelPool:
@@ -164,25 +243,44 @@ class OpenRouterClient:
             ) and default_model is None
         self.shuffle_models = bool(shuffle_models and self.provider == "openrouter")
         self.model_pool: Optional[FreeModelPool] = None
+        self.model_pool_source = "single"
         if self.shuffle_models:
+            pool_source = "explicit"
             if model_pool is not None:
                 candidates = list(model_pool)
             else:
-                raw = getattr(settings, "OPENROUTER_FREE_MODELS", "") or ",".join(
-                    DEFAULT_FREE_MODELS
-                )
-                candidates = parse_free_models(raw, self.default_model)
+                configured_raw = str(
+                    getattr(settings, "OPENROUTER_FREE_MODELS", "") or ""
+                ).strip()
+                if configured_raw:
+                    candidates = parse_free_models(configured_raw)
+                    pool_source = "config"
+                else:
+                    discovered: List[str] = []
+                    if (
+                        getattr(settings, "OPENROUTER_DISCOVER_FREE_MODELS", False)
+                        and self.is_configured
+                    ):
+                        discovered = discover_free_models(
+                            self.base_url,
+                            self.api_key,
+                            timeout=min(self.timeout, 10),
+                            ttl_s=getattr(
+                                settings, "OPENROUTER_FREE_MODELS_TTL_S", 3600
+                            ),
+                        )
+                    if discovered:
+                        candidates = discovered
+                        pool_source = "discovered"
+                    else:
+                        candidates = list(DEFAULT_FREE_MODELS)
+                        pool_source = "fallback"
             deduped = list(
                 dict.fromkeys(m.strip() for m in candidates if m and m.strip())
             )
-            if (
-                model_pool is None
-                and self.default_model
-                and self.default_model not in deduped
-            ):
-                deduped.insert(0, self.default_model)
             if len(deduped) > 1:
                 self.model_pool = FreeModelPool(deduped, rng=rng)
+                self.model_pool_source = pool_source
             else:
                 # A single model has nothing to shuffle; keep the pin.
                 self.shuffle_models = False
@@ -236,6 +334,7 @@ class OpenRouterClient:
         return {
             "model_pool_size": len(self.model_pool) if self.model_pool else 1,
             "model_shuffled": bool(self.model_pool),
+            "model_pool_source": self.model_pool_source,
         }
 
     def chat_completion(
@@ -321,8 +420,21 @@ class OpenRouterClient:
                         "total_tokens": usage.get("total_tokens"),
                         **self._pool_metadata(),
                     }
-                    if choices and "message" in choices[0]:
-                        return choices[0]["message"].get("content", "").strip()
+                    if choices and isinstance(choices[0], dict):
+                        message = choices[0].get("message") or {}
+                        content = message.get("content")
+                        if content is None:
+                            logger.warning(
+                                "OpenRouter returned null content for model %s",
+                                target_model,
+                            )
+                            # Reasoning-heavy free models can spend the whole
+                            # budget on reasoning and emit no answer. Retry on
+                            # another model instead of returning an empty page.
+                            if self.model_pool is not None and attempt < self.max_retries:
+                                continue
+                            return ""
+                        return str(content).strip()
                     return ""
 
                 # A rate limit or a model that no longer exists is specific to
@@ -493,7 +605,7 @@ class OpenRouterClient:
                         "prompt_tokens": data.get("prompt_eval_count"),
                         "completion_tokens": data.get("eval_count"),
                     }
-                    return (data.get("message") or {}).get("content", "").strip()
+                    return str((data.get("message") or {}).get("content") or "").strip()
                 last_error = RuntimeError(f"Ollama HTTP {response.status_code}")
                 self._breaker.record_failure()
             except requests.RequestException as exc:

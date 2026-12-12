@@ -6,12 +6,13 @@ from unittest.mock import MagicMock, patch
 from pydantic import BaseModel
 import requests
 
+from core.config import get_settings
 from services.openrouter_client import (
     DEFAULT_FREE_MODEL,
-    DEFAULT_FREE_MODELS,
     FreeModelPool,
     OpenRouterChatAdapter,
     OpenRouterClient,
+    _filter_free_models,
     clean_json_text,
     parse_free_models,
 )
@@ -173,11 +174,56 @@ class TestFreeModelShuffle:
         client.chat_completion([{"role": "user", "content": "tes"}])
         assert mock_post.call_args.kwargs["json"]["model"] == "pinned:free"
 
-    def test_default_model_is_always_in_the_configured_pool(self):
-        assert DEFAULT_FREE_MODEL in DEFAULT_FREE_MODELS
+    def test_fallback_pool_is_available_without_discovery(self):
         client = OpenRouterClient(api_key="test-key", shuffle_models=True)
         assert client.model_pool is not None
-        assert DEFAULT_FREE_MODEL in client.model_pool.models
+        assert client.model_pool_source == "fallback"
+        assert len(client.model_pool.models) > 1
+
+    def test_configured_pool_overrides_discovery(self, monkeypatch):
+        monkeypatch.setenv("OPENROUTER_FREE_MODELS", "a:free,b:free")
+        get_settings.cache_clear()
+        client = OpenRouterClient(api_key="test-key")
+        assert set(client.model_pool.models) == {"a:free", "b:free"}
+        assert client.model_pool_source == "config"
+
+    def test_discovery_filter_keeps_json_capable_text_models(self):
+        entries = [
+            {
+                "id": "good:free",
+                "architecture": {"output_modalities": ["text"]},
+                "supported_parameters": ["temperature", "max_tokens", "response_format"],
+            },
+            {
+                "id": "no-json:free",
+                "architecture": {"output_modalities": ["text"]},
+                "supported_parameters": ["temperature", "max_tokens"],
+            },
+            {
+                "id": "image-only:free",
+                "architecture": {"output_modalities": ["image"]},
+                "supported_parameters": ["temperature", "max_tokens", "response_format"],
+            },
+            {
+                "id": "paid-model",
+                "architecture": {"output_modalities": ["text"]},
+                "supported_parameters": ["temperature", "max_tokens", "response_format"],
+            },
+        ]
+        assert _filter_free_models(entries) == ["good:free"]
+
+
+    @patch("requests.post")
+    def test_null_content_returns_empty_string(self, mock_post):
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {
+            "choices": [{"message": {"content": None}}]
+        }
+        mock_post.return_value = ok_resp
+
+        client = OpenRouterClient(api_key="test-key", shuffle_models=False)
+        assert client.chat_completion([{"role": "user", "content": "tes"}]) == ""
 
 
 class TestOpenRouterChatAdapter:

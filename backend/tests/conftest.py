@@ -70,6 +70,8 @@ def _isolated_settings(monkeypatch, tmp_path):
         "strip_threshold": "0.25",
         "PASAL_API_KEY": "",
         "LLM_AUTO_PULL": "false",
+        "OPENROUTER_DISCOVER_FREE_MODELS": "false",
+        "OPENROUTER_FREE_MODELS": "",
         "LOG_LEVEL": "WARNING",
     }.items():
         monkeypatch.setenv(key, value)

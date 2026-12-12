@@ -21,8 +21,10 @@ services:
     environment:
       - LLM_PROVIDER=${LLM_PROVIDER:-openrouter}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-meta-llama/llama-3.3-70b-instruct:free}
-      - OPENROUTER_FREE_MODELS=${OPENROUTER_FREE_MODELS:-meta-llama/llama-3.3-70b-instruct:free,google/gemini-2.0-flash-exp:free,deepseek/deepseek-r1:free,qwen/qwen-2.5-72b-instruct:free,mistralai/mistral-small-3.1-24b-instruct:free}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-meta/muse-ember-1.1:free}
+      - OPENROUTER_FREE_MODELS=${OPENROUTER_FREE_MODELS:-}
+      - OPENROUTER_DISCOVER_FREE_MODELS=${OPENROUTER_DISCOVER_FREE_MODELS:-true}
+      - OPENROUTER_FREE_MODELS_TTL_S=${OPENROUTER_FREE_MODELS_TTL_S:-3600}
       - OPENROUTER_SHUFFLE_FREE_MODELS=${OPENROUTER_SHUFFLE_FREE_MODELS:-true}
       - USE_HYBRID_RETRIEVAL=false
       - LLM_AUTO_PULL=false
