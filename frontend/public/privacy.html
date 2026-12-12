@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b1b2b" />
+    <meta name="robots" content="index,follow" />
+    <meta
+      name="description"
+      content="PasalVA privacy policy: browser preferences, self-hosted research history, AI provider processing, and your data choices."
+    />
+    <link rel="canonical" href="https://law.nevatal.id/privacy.html" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/legal.css" />
+    <title>Privacy Policy — PasalVA</title>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="PasalVA home">
+          <span class="mark" aria-hidden="true">§</span>
+          <span>PasalVA<small>Indonesian Legal Intelligence</small></span>
+        </a>
+        <a class="back" href="/">← Back to the workspace</a>
+      </header>
+
+      <div class="hero">
+        <div class="eyebrow">Legal &amp; privacy</div>
+        <h1>Privacy Policy</h1>
+        <p class="meta">
+          Effective 12 December 2026 · PasalVA is an independent, non-commercial Nevatal project developed in Indonesia.
+          <span class="tag">No accounts</span>
+          <span class="tag">No tracking ads</span>
+        </p>
+      </div>
+
+      <main class="legal">
+        <div class="notice">
+          PasalVA is an Indonesian legal research assistant, not a law firm and not legal advice. This policy explains
+          what stays in your browser, what is stored on the self-hosted Nevatal server, and what is sent to a configured
+          AI model provider when you run a query. We do not sell personal data.
+        </div>
+
+        <section>
+          <h2>1. The short version</h2>
+          <p>
+            There are no user accounts, passwords, or email sign-ups. Interface preferences and the optional
+            administrator key live in your browser. Research sessions you choose to save, plus benchmark and ingestion
+            records, are stored on the self-hosted PasalVA server so you can reopen, compare, and export them. The text
+            of a research query and the retrieved legal passages are sent to the configured language-model provider to
+            generate an answer. Standard server logs may be kept for security and operations.
+          </p>
+        </section>
+
+        <section>
+          <h2>2. Data stored in your browser</h2>
+          <ul>
+            <li><strong>Preferences</strong> — theme, sidebar state, default research date, research depth, and default legal domains, stored in <code>localStorage</code>.</li>
+            <li><strong>Local drafts and selections</strong> — interface state kept so the workspace behaves consistently between visits.</li>
+            <li><strong>Administrator key</strong> — if you enter one in Settings or Data Sources, it is kept in <code>sessionStorage</code> for that tab only and is never written to <code>localStorage</code>.</li>
+          </ul>
+          <p>
+            PasalVA does not use advertising cookies, cross-site tracking pixels, or third-party analytics scripts. You
+            can clear browser storage at any time through your browser's site-data controls, which removes local
+            preferences and the session-only administrator key.
+          </p>
+        </section>
+
+        <section>
+          <h2>3. Data stored on the server</h2>
+          <p>
+            When you run a legal analysis and save it, PasalVA writes a research record to its self-hosted data volume
+            (<code>/app/data</code>). A record can include:
+          </p>
+          <ul>
+            <li>your query, the generated answer, its ten-section structure, and any notes or project name you add;</li>
+            <li>retrieved provisions, citations, verification and temporal-validity results, guardrails, and the corpus/model configuration used;</li>
+            <li>execution metadata such as the execution ID, stage timings, and status.</li>
+          </ul>
+          <p>
+            Ingestion and benchmark runs may also store the uploaded or generated corpus records, source metadata, and
+            metric results. There are no user profiles and research records are not linked to an individual identity
+            unless you include identifying information in the query or notes yourself.
+          </p>
+        </section>
+
+        <section>
+          <h2>4. AI model providers</h2>
+          <p>
+            PasalVA generates answers with a configured language-model provider. By default this is OpenRouter using a
+            free model; a deployment may instead use an OpenAI-compatible API or a local Ollama instance. When a remote
+            provider is configured, the query text and the retrieved legal provisions needed to answer it are sent to
+            that provider for inference. Those requests are governed by the provider's own privacy policy and terms:
+          </p>
+          <ul>
+            <li><a href="https://openrouter.ai/privacy" target="_blank" rel="noopener noreferrer">OpenRouter Privacy Policy</a></li>
+            <li><a href="https://openrouter.ai/terms" target="_blank" rel="noopener noreferrer">OpenRouter Terms of Service</a></li>
+          </ul>
+          <p>
+            Do not include confidential client information, identity numbers, or other sensitive personal data in a
+            query unless you accept that it may be transmitted to the configured provider. If a deployment uses only a
+            local model, inference stays on that deployment's infrastructure.
+          </p>
+        </section>
+
+        <section>
+          <h2>5. Legal corpus and public sources</h2>
+          <p>
+            The legal corpus is built from Indonesian statutes, regulations, and related public documents. It is
+            intended to contain public legal text, not personal data. Source URLs, corpus versions, and ingestion
+            metadata are retained so answers can be reproduced and audited.
+          </p>
+        </section>
+
+        <section>
+          <h2>6. Server logs and infrastructure</h2>
+          <p>
+            The PasalVA API and its reverse proxy may record standard request data — IP address, user agent, time,
+            requested path, and response status — for security, abuse prevention, rate limiting, diagnostics, and
+            uptime monitoring. These logs are not used for advertising or commercial profiling. The site may be
+            delivered through Cloudflare, which processes basic request data under its own policies.
+          </p>
+        </section>
+
+        <section>
+          <h2>7. Why we process data</h2>
+          <ul>
+            <li><strong>Preferences</strong> — to remember your interface choices.</li>
+            <li><strong>Saved research</strong> — to provide history, comparison, notes, projects, and export, at your request.</li>
+            <li><strong>AI inference</strong> — to answer the legal question you submitted.</li>
+            <li><strong>Logs</strong> — to keep the service secure and available.</li>
+          </ul>
+          <p>We do not sell or rent personal data and do not use it for commercial profiling.</p>
+        </section>
+
+        <section>
+          <h2>8. Retention and deletion</h2>
+          <p>
+            Browser preferences remain until you clear them. Saved research records and benchmark or ingestion data
+            remain in the self-hosted data volume until you delete them in the workspace or the service is retired.
+            Server logs are kept only as long as needed for security and operations. To request deletion of server-side
+            records you cannot remove yourself, email us with enough detail to identify the session (for example its
+            title, date, and execution ID). Do not send confidential material in a deletion request.
+          </p>
+        </section>
+
+        <section>
+          <h2>9. Security and international processing</h2>
+          <p>
+            The service is served over HTTPS, administrative endpoints require a server-configured key when enabled,
+            and access to the self-hosted data volume is restricted. No internet service can be guaranteed perfectly
+            secure. Data may be processed in Indonesia or wherever the self-hosted infrastructure and its delivery or
+            model providers operate.
+          </p>
+        </section>
+
+        <section>
+          <h2>10. Children</h2>
+          <p>
+            PasalVA is a professional research tool and is not directed at children under 13. It does not knowingly
+            collect personal information from children.
+          </p>
+        </section>
+
+        <section>
+          <h2>11. Changes to this policy</h2>
+          <p>
+            If this policy changes, the effective date on this page will be updated. Continued use after a change
+            means you accept the updated policy. The English version of this page is the authoritative version.
+          </p>
+        </section>
+
+        <section>
+          <h2>12. Contact</h2>
+          <p>
+            Privacy questions and data-deletion requests:
+            <a href="mailto:nevatalapp@gmail.com">nevatalapp@gmail.com</a>.
+            Project home: <a href="https://law.nevatal.id/">law.nevatal.id</a>.
+          </p>
+        </section>
+      </main>
+
+      <footer>
+        <a href="/">PasalVA</a>
+        <a href="/terms.html">Terms of Service</a>
+        <span class="spacer"></span>
+        <span>© 2026 Nevatal · personal, non-commercial project</span>
+      </footer>
+    </div>
+  </body>
+</html>

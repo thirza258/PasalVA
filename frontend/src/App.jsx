@@ -204,7 +204,18 @@ function AppContent() {
         </main>
 
         <footer className="border-t px-6 py-4 text-center text-[10px] no-print" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
-          PasalVA 2.0 · Indonesian Legal Intelligence · Evidence first, reasoning second, conclusions last · Bukan pengganti nasihat hukum profesional
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+            <span>PasalVA 2.0 · Indonesian Legal Intelligence</span>
+            <span aria-hidden="true">·</span>
+            <a href="/privacy.html" className="font-semibold hover:underline" style={{ color: "var(--muted)" }}>
+              Privacy Policy
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href="/terms.html" className="font-semibold hover:underline" style={{ color: "var(--muted)" }}>
+              Terms of Service
+            </a>
+          </div>
+          <div className="mt-1">Evidence first, reasoning second, conclusions last · Bukan pengganti nasihat hukum profesional</div>
         </footer>
       </div>
 
