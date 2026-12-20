@@ -35,9 +35,13 @@
           var resolved = theme === "light" ? "light" : "dark";
           document.documentElement.classList.toggle("dark", resolved === "dark");
           document.documentElement.dataset.theme = resolved;
+          var storedLocale = localStorage.getItem("pasalva.locale");
+          var locale = storedLocale ? JSON.parse(storedLocale) : "id";
+          document.documentElement.lang = locale === "en" ? "en" : "id";
         } catch (error) {
           document.documentElement.classList.add("dark");
           document.documentElement.dataset.theme = "dark";
+          document.documentElement.lang = "id";
         }
       })();
     </script>

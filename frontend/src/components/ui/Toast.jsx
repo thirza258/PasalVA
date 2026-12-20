@@ -1,10 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { useI18n } from "../../i18n/i18nContext";
 import Icon from "./Icon";
 import { ToastContext } from "./toastContext";
 
 let idCounter = 0;
 
 export function ToastProvider({ children }) {
+  const { t } = useI18n();
   const [toasts, setToasts] = useState([]);
   const timers = useRef(new Map());
 
@@ -69,7 +71,7 @@ export function ToastProvider({ children }) {
             <p className="text-xs leading-relaxed flex-1 pt-0.5" style={{ color: "var(--ink-soft)" }}>
               {toast.message}
             </p>
-            <button type="button" className="btn btn-ghost btn-xs -mr-1" onClick={() => dismiss(toast.id)} aria-label="Tutup notifikasi">
+            <button type="button" className="btn btn-ghost btn-xs -mr-1" onClick={() => dismiss(toast.id)} aria-label={t("common.closeNotification")}>
               <Icon name="close" size={13} />
             </button>
           </div>

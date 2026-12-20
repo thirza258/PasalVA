@@ -1,3 +1,5 @@
+import { DEFAULT_LOCALE, normalizeLocale, translate } from "../../lib/i18n.js";
+
 export const PRIMARY_NAV = [
   { id: "overview", label: "Ringkasan", icon: "overview" },
   { id: "research", label: "Riset Hukum", icon: "research" },
@@ -42,6 +44,19 @@ export const PAGE_LABELS = {
     [...PRIMARY_NAV, ...SECONDARY_NAV].map((item) => [item.id, item.label]),
   ),
 };
+
+export function getPageLabel(page, locale = DEFAULT_LOCALE) {
+  const resolved = normalizeLocale(locale);
+  return translate(resolved, `nav.${page}`, PAGE_LABELS[page] || PAGE_LABELS.overview);
+}
+
+export function getNavItems(items, locale = DEFAULT_LOCALE) {
+  const resolved = normalizeLocale(locale);
+  return items.map((item) => ({
+    ...item,
+    label: translate(resolved, `nav.${item.id}`, item.label),
+  }));
+}
 
 const PATH_PAGES = Object.fromEntries(
   Object.entries(PAGE_PATHS).map(([page, path]) => [path, page]),

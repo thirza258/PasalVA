@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n/i18nContext";
 import Icon from "../components/ui/Icon";
 import {
   Badge,
@@ -17,6 +18,7 @@ import { getMonitoring } from "../lib/api";
 import { duration, formatNumber, relativeTime, titleCase, toneForStatus } from "../lib/format";
 
 export default function MonitoringPage() {
+  const { tx } = useI18n();
   const [autoRefresh, setAutoRefresh] = useState(true);
   const { data, error, isLoading, reload } = useAsyncData(() => getMonitoring(), []);
 
@@ -29,7 +31,7 @@ export default function MonitoringPage() {
   if (isLoading && !data) {
     return (
       <div>
-        <PageHeader eyebrow="Observability" title="Pemantauan Pipeline" description="Memuat metrik operasional..." />
+        <PageHeader eyebrow="Observability" title={tx("Pemantauan Pipeline", "Pipeline Monitoring")} description={tx("Memuat metrik operasional...", "Loading operational metrics...")} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, index) => <div key={index} className="skeleton h-24 rounded-2xl" />)}
         </div>
@@ -41,7 +43,7 @@ export default function MonitoringPage() {
   if (error) {
     return (
       <div>
-        <PageHeader eyebrow="Observability" title="Pemantauan Pipeline" />
+        <PageHeader eyebrow="Observability" title={tx("Pemantauan Pipeline", "Pipeline Monitoring")} />
         <ErrorState error={error} onRetry={reload} />
       </div>
     );
@@ -59,13 +61,16 @@ export default function MonitoringPage() {
     <div className="animate-fade-up">
       <PageHeader
         eyebrow="Observability"
-        title="Pemantauan Pipeline"
-        description="Throughput, error rate, latency, stage metrics, dan eksekusi terbaru tanpa menyimpan prompt privat atau kunci API."
+        title={tx("Pemantauan Pipeline", "Pipeline Monitoring")}
+        description={tx(
+          "Throughput, error rate, latency, stage metrics, dan eksekusi terbaru tanpa menyimpan prompt privat atau kunci API.",
+          "Throughput, error rate, latency, stage metrics, and recent runs without storing private prompts or API keys.",
+        )}
         actions={
           <>
-            <Toggle checked={autoRefresh} onChange={setAutoRefresh} label="Auto-refresh 5s" />
+            <Toggle checked={autoRefresh} onChange={setAutoRefresh} label={tx("Auto-refresh 5 detik", "Auto-refresh 5s")} />
             <button type="button" className="btn btn-secondary btn-xs" onClick={reload}>
-              <Icon name="refresh" size={13} /> Segarkan
+              <Icon name="refresh" size={13} /> {tx("Segarkan", "Refresh")}
             </button>
           </>
         }
@@ -73,31 +78,31 @@ export default function MonitoringPage() {
 
       <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2 text-[10px]" style={{ borderColor: "var(--border)", background: "var(--surface-muted)", color: "var(--muted)" }}>
         <span className="font-semibold" style={{ color: "var(--ink-soft)" }}>LLM usage</span>
-        <span>Prompt {formatNumber(data?.llm?.prompt_tokens || 0)} token</span>
+        <span>Prompt {formatNumber(data?.llm?.prompt_tokens || 0)} {tx("token", "tokens")}</span>
         <span>·</span>
-        <span>Completion {formatNumber(data?.llm?.completion_tokens || 0)} token</span>
+        <span>Completion {formatNumber(data?.llm?.completion_tokens || 0)} {tx("token", "tokens")}</span>
         <span>·</span>
-        <span>Estimasi biaya ${data?.llm?.estimated_cost_usd ?? 0}</span>
-        <span className="ml-auto">Estimasi ilustratif, bukan penagihan.</span>
+        <span>{tx("Estimasi biaya", "Estimated cost")} ${data?.llm?.estimated_cost_usd ?? 0}</span>
+        <span className="ml-auto">{tx("Estimasi ilustratif, bukan penagihan.", "Illustrative estimate, not billing.")}</span>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Total request" value={formatNumber(requests.total)} hint={`${formatNumber(requests.errors)} error`} icon="activity" />
+        <StatCard label={tx("Total request", "Total requests")} value={formatNumber(requests.total)} hint={`${formatNumber(requests.errors)} ${tx("error", "errors")}`} icon="activity" />
         <StatCard label="Error rate" value={`${((requests.error_rate || 0) * 100).toFixed(2)}%`} hint="HTTP >= 400" icon="alert" tone={(requests.error_rate || 0) > 0.05 ? "danger" : "success"} />
         <StatCard label="Latency P50" value={`${requests.latency_p50_ms || 0} ms`} hint={`P95 ${requests.latency_p95_ms || 0} ms`} icon="clock" tone="info" />
-        <StatCard label="Pipeline success" value={`${((pipeline.success_rate || 0) * 100).toFixed(1)}%`} hint={`${formatNumber(pipeline.completed)} eksekusi selesai`} icon="shield" tone={(pipeline.success_rate || 0) >= 0.95 ? "success" : "warning"} />
+        <StatCard label="Pipeline success" value={`${((pipeline.success_rate || 0) * 100).toFixed(1)}%`} hint={`${formatNumber(pipeline.completed)} ${tx("eksekusi selesai", "completed runs")}`} icon="shield" tone={(pipeline.success_rate || 0) >= 0.95 ? "success" : "warning"} />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           <Card>
-            <SectionHeading title="Metrik per tahap" description="Durasi dan kegagalan dihitung dari setiap eksekusi pipeline." icon="activity" />
+            <SectionHeading title={tx("Metrik per tahap", "Per-stage metrics")} description={tx("Durasi dan kegagalan dihitung dari setiap eksekusi pipeline.", "Duration and failures are computed from every pipeline run.")} icon="activity" />
             {Object.keys(stageStats).length === 0 ? (
-              <EmptyState icon="activity" title="Belum ada eksekusi" description="Jalankan riset untuk mengisi metrik tahap." />
+              <EmptyState icon="activity" title={tx("Belum ada eksekusi", "No runs yet")} description={tx("Jalankan riset untuk mengisi metrik tahap.", "Run a research query to populate stage metrics.")} />
             ) : (
               <div className="overflow-x-auto">
                 <table className="table">
-                  <thead><tr><th>Tahap</th><th>Jumlah</th><th>P50</th><th>P95</th><th>Kegagalan</th></tr></thead>
+                  <thead><tr><th>{tx("Tahap", "Stage")}</th><th>{tx("Jumlah", "Count")}</th><th>P50</th><th>P95</th><th>{tx("Kegagalan", "Failures")}</th></tr></thead>
                   <tbody>
                     {Object.entries(stageStats).map(([stage, stats]) => (
                       <tr key={stage}>
@@ -117,9 +122,9 @@ export default function MonitoringPage() {
           </Card>
 
           <Card>
-            <SectionHeading title="Eksekusi terbaru" description="Status dan durasi per tahap; tidak ada rantai pemikiran privat." icon="history" />
+            <SectionHeading title={tx("Eksekusi terbaru", "Recent executions")} description={tx("Status dan durasi per tahap; tidak ada rantai pemikiran privat.", "Status and duration per stage; no private chain-of-thought.")} icon="history" />
             {recentExecutions.length === 0 ? (
-              <EmptyState icon="history" title="Belum ada eksekusi pipeline" />
+              <EmptyState icon="history" title={tx("Belum ada eksekusi pipeline", "No pipeline executions yet")} />
             ) : (
               <div className="space-y-2">
                 {recentExecutions.slice(0, 8).map((execution) => (
@@ -152,10 +157,10 @@ export default function MonitoringPage() {
           </Card>
 
           <Card>
-            <SectionHeading title="Request terbaru" description="Request ID berguna untuk korelasi dengan log server." icon="globe" />
+            <SectionHeading title={tx("Request terbaru", "Recent requests")} description={tx("Request ID berguna untuk korelasi dengan log server.", "Request IDs are useful for correlating with server logs.")} icon="globe" />
             <div className="overflow-x-auto">
               <table className="table">
-                <thead><tr><th>Request ID</th><th>Metode</th><th>Path</th><th>Status</th><th>Durasi</th><th>Waktu</th></tr></thead>
+                <thead><tr><th>Request ID</th><th>{tx("Metode", "Method")}</th><th>Path</th><th>Status</th><th>{tx("Durasi", "Duration")}</th><th>{tx("Waktu", "Time")}</th></tr></thead>
                 <tbody>
                   {recentRequests.slice(0, 12).map((request) => (
                     <tr key={request.request_id}>
@@ -175,13 +180,13 @@ export default function MonitoringPage() {
 
         <aside className="space-y-4">
           <Card>
-            <SectionHeading title="Kontrak tahap" description="Timeout, retry, dan sifat kritis tiap tahap." icon="layers" />
+            <SectionHeading title={tx("Kontrak tahap", "Stage contracts")} description={tx("Timeout, retry, dan sifat kritis tiap tahap.", "Timeout, retries, and criticality of each stage.")} icon="layers" />
             <div className="space-y-1.5">
               {contracts.map((contract, index) => (
                 <div key={contract.stage} className="rounded-lg border p-2.5" style={{ borderColor: "var(--border)" }}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-semibold" style={{ color: "var(--ink-soft)" }}>{index + 1}. {contract.label}</span>
-                    <Badge tone={contract.critical ? "danger" : "neutral"}>{contract.critical ? "kritis" : "degradable"}</Badge>
+                    <Badge tone={contract.critical ? "danger" : "neutral"}>{contract.critical ? tx("kritis", "critical") : "degradable"}</Badge>
                   </div>
                   <div className="mt-1 flex gap-2 text-[9px]" style={{ color: "var(--muted)" }}>
                     <span>timeout {contract.timeout_s}s</span>
@@ -194,7 +199,7 @@ export default function MonitoringPage() {
           </Card>
 
           <Card>
-            <SectionHeading title="Model per peran" icon="cpu" />
+            <SectionHeading title={tx("Model per peran", "Models by role")} icon="cpu" />
             <div className="space-y-1.5">
               {modelRoles.map((role) => (
                 <div key={role.role} className="rounded-lg border p-2.5" style={{ borderColor: "var(--border)" }}>
@@ -209,15 +214,18 @@ export default function MonitoringPage() {
           </Card>
 
           <Card>
-            <SectionHeading title="Privasi log" icon="lock" />
+            <SectionHeading title={tx("Privasi log", "Log privacy")} icon="lock" />
             <ul className="space-y-1.5 text-[10px] leading-relaxed" style={{ color: "var(--muted)" }}>
-              <li className="flex items-start gap-1.5"><Icon name="check" size={11} style={{ color: "var(--success)" }} className="mt-0.5 shrink-0" /> Prompt lengkap tidak disimpan.</li>
-              <li className="flex items-start gap-1.5"><Icon name="check" size={11} style={{ color: "var(--success)" }} className="mt-0.5 shrink-0" /> API key dan token tidak pernah dicatat.</li>
-              <li className="flex items-start gap-1.5"><Icon name="check" size={11} style={{ color: "var(--success)" }} className="mt-0.5 shrink-0" /> Metrik hanya menyimpan metadata eksekusi.</li>
-              <li className="flex items-start gap-1.5"><Icon name="alert" size={11} style={{ color: "var(--warning)" }} className="mt-0.5 shrink-0" /> Buffer metrik dibatasi {formatNumber(500)} entri per proses.</li>
+              <li className="flex items-start gap-1.5"><Icon name="check" size={11} style={{ color: "var(--success)" }} className="mt-0.5 shrink-0" /> {tx("Prompt lengkap tidak disimpan.", "Full prompts are never stored.")}</li>
+              <li className="flex items-start gap-1.5"><Icon name="check" size={11} style={{ color: "var(--success)" }} className="mt-0.5 shrink-0" /> {tx("API key dan token tidak pernah dicatat.", "API keys and tokens are never logged.")}</li>
+              <li className="flex items-start gap-1.5"><Icon name="check" size={11} style={{ color: "var(--success)" }} className="mt-0.5 shrink-0" /> {tx("Metrik hanya menyimpan metadata eksekusi.", "Metrics store execution metadata only.")}</li>
+              <li className="flex items-start gap-1.5"><Icon name="alert" size={11} style={{ color: "var(--warning)" }} className="mt-0.5 shrink-0" /> {tx(`Buffer metrik dibatasi ${formatNumber(500)} entri per proses.`, `Metric buffer is capped at ${formatNumber(500)} entries per process.`)}</li>
             </ul>
             <div className="mt-3 rounded-lg border p-2 text-[9px] leading-relaxed" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
-              Multi-worker deployment memerlukan agregasi metrik eksternal; buffer ini per proses.
+              {tx(
+                "Multi-worker deployment memerlukan agregasi metrik eksternal; buffer ini per proses.",
+                "Multi-worker deployments require external metric aggregation; this buffer is per process.",
+              )}
             </div>
           </Card>
         </aside>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../i18n/i18nContext";
 import Icon from "../components/ui/Icon";
 import {
   Badge,
@@ -20,13 +21,6 @@ const TYPE_COLORS = {
   article: "var(--info)",
   court_decision: "var(--warning)",
   legal_concept: "#8b5cf6",
-};
-
-const TYPE_LABELS = {
-  regulation: "Peraturan",
-  article: "Pasal",
-  court_decision: "Putusan",
-  legal_concept: "Konsep",
 };
 
 const RELATIONS = [
@@ -72,6 +66,7 @@ function buildLayout(nodes) {
 }
 
 export default function GraphPage({ navigate, initialParams = {} }) {
+  const { tx } = useI18n();
   const { data, error, isLoading, reload } = useAsyncData(() => getLegalKnowledgeGraph());
   const [validation, setValidation] = useState(null);
   const [search, setSearch] = useState("");
@@ -92,6 +87,13 @@ export default function GraphPage({ navigate, initialParams = {} }) {
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef(null);
   const svgRef = useRef(null);
+
+  const typeLabels = {
+    regulation: tx("Peraturan", "Regulation"),
+    article: tx("Pasal", "Article"),
+    court_decision: tx("Putusan", "Ruling"),
+    legal_concept: tx("Konsep", "Concept"),
+  };
 
   const nodes = useMemo(() => data?.nodes || [], [data]);
   const edges = useMemo(() => data?.edges || [], [data]);
@@ -209,7 +211,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
 
   const runPath = async () => {
     if (!pathSource || !pathTarget || pathSource === pathTarget) {
-      setPathError(new Error("Pilih dua node yang berbeda."));
+      setPathError(new Error(tx("Pilih dua node yang berbeda.", "Select two different nodes.")));
       return;
     }
     setPathError(null);
@@ -233,7 +235,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
   if (isLoading) {
     return (
       <div>
-        <PageHeader eyebrow="Knowledge Graph" title="Graf Pengetahuan Hukum" description="Memuat node dan relasi..." />
+        <PageHeader eyebrow="Knowledge Graph" title={tx("Graf Pengetahuan Hukum", "Legal Knowledge Graph")} description={tx("Memuat node dan relasi...", "Loading nodes and relations...")} />
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="skeleton h-[560px] rounded-2xl" />
           <LoadingBlock lines={10} />
@@ -245,7 +247,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
   if (error) {
     return (
       <div>
-        <PageHeader eyebrow="Knowledge Graph" title="Graf Pengetahuan Hukum" />
+        <PageHeader eyebrow="Knowledge Graph" title={tx("Graf Pengetahuan Hukum", "Legal Knowledge Graph")} />
         <ErrorState error={error} onRetry={reload} />
       </div>
     );
@@ -254,8 +256,8 @@ export default function GraphPage({ navigate, initialParams = {} }) {
   if (!data || nodes.length === 0) {
     return (
       <div>
-        <PageHeader eyebrow="Knowledge Graph" title="Graf Pengetahuan Hukum" />
-        <Card><EmptyState icon="graph" title="Graf belum memiliki data" description="Impor peraturan atau sinkronkan graf dari pipeline ingesti." /></Card>
+        <PageHeader eyebrow="Knowledge Graph" title={tx("Graf Pengetahuan Hukum", "Legal Knowledge Graph")} />
+        <Card><EmptyState icon="graph" title={tx("Graf belum memiliki data", "Graph has no data yet")} description={tx("Impor peraturan atau sinkronkan graf dari pipeline ingesti.", "Import regulations or sync the graph from the ingestion pipeline.")} /></Card>
       </div>
     );
   }
@@ -264,15 +266,18 @@ export default function GraphPage({ navigate, initialParams = {} }) {
     <div className="animate-fade-up">
       <PageHeader
         eyebrow="Knowledge Graph"
-        title="Graf Pengetahuan Hukum"
-        description="Relasi amendemen, pencabutan, implementasi, interpretasi, dan referensi dengan provenans yang dapat diperiksa."
+        title={tx("Graf Pengetahuan Hukum", "Legal Knowledge Graph")}
+        description={tx(
+          "Relasi amendemen, pencabutan, implementasi, interpretasi, dan referensi dengan provenans yang dapat diperiksa.",
+          "Amendment, repeal, implementation, interpretation, and reference edges with inspectable provenance.",
+        )}
         actions={
           <>
             <button type="button" className="btn btn-secondary btn-xs" onClick={resetView}>
-              <Icon name="refresh" size={13} /> Reset tampilan
+              <Icon name="refresh" size={13} /> {tx("Reset tampilan", "Reset view")}
             </button>
             <button type="button" className="btn btn-secondary btn-xs" onClick={reload}>
-              <Icon name="activity" size={13} /> Segarkan data
+              <Icon name="activity" size={13} /> {tx("Segarkan data", "Refresh data")}
             </button>
           </>
         }
@@ -282,9 +287,12 @@ export default function GraphPage({ navigate, initialParams = {} }) {
         <div className="mb-4 flex items-start gap-2.5 rounded-xl border p-3.5" style={{ borderColor: "color-mix(in srgb, var(--warning) 30%, transparent)", background: "var(--warning-soft)" }}>
           <Icon name="alert" size={16} style={{ color: "var(--warning)" }} className="mt-0.5 shrink-0" />
           <div>
-            <div className="text-[11px] font-bold" style={{ color: "var(--warning)" }}>Graf memuat data demonstrasi</div>
+            <div className="text-[11px] font-bold" style={{ color: "var(--warning)" }}>{tx("Graf memuat data demonstrasi", "Graph contains demonstration data")}</div>
             <p className="mt-0.5 text-[10px] leading-relaxed" style={{ color: "var(--ink-soft)" }}>
-              Node bergaris putus-putus berasal dari seed demonstrasi, bukan hasil ingesti resmi. Edge dengan status <span className="font-mono">verified</span> hanya berasal dari provenans resmi.
+              {tx(
+                "Node bergaris putus-putus berasal dari seed demonstrasi, bukan hasil ingesti resmi. Edge dengan status verified hanya berasal dari provenans resmi.",
+                "Dashed nodes come from demonstration seed data, not official ingestion. Edges marked verified come strictly from official provenance.",
+              )}
             </p>
           </div>
         </div>
@@ -298,26 +306,26 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                 <Icon name="search" size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--muted)" }} />
                 <input
                   className="input pl-9"
-                  placeholder="Cari node: UU, pasal, putusan..."
+                  placeholder={tx("Cari node: UU, pasal, putusan...", "Search nodes: law, article, ruling...")}
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  aria-label="Cari node graf"
+                  aria-label={tx("Cari node graf", "Search graph nodes")}
                 />
               </div>
-              <select className="select w-auto min-w-[140px]" value={relationFilter} onChange={(event) => setRelationFilter(event.target.value)} aria-label="Filter relasi">
-                <option value="">Semua relasi</option>
+              <select className="select w-auto min-w-[140px]" value={relationFilter} onChange={(event) => setRelationFilter(event.target.value)} aria-label={tx("Filter relasi", "Filter relation")}>
+                <option value="">{tx("Semua relasi", "All relations")}</option>
                 {RELATIONS.map((relation) => <option key={relation} value={relation}>{relation}</option>)}
               </select>
-              <select className="select w-auto min-w-[130px]" value={nodeTypeFilter} onChange={(event) => setNodeTypeFilter(event.target.value)} aria-label="Filter jenis node">
-                <option value="">Semua node</option>
-                {Object.entries(TYPE_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+              <select className="select w-auto min-w-[130px]" value={nodeTypeFilter} onChange={(event) => setNodeTypeFilter(event.target.value)} aria-label={tx("Filter jenis node", "Filter node type")}>
+                <option value="">{tx("Semua node", "All nodes")}</option>
+                {Object.entries(typeLabels).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
               </select>
-              <select className="select w-auto min-w-[130px]" value={regulationFilter} onChange={(event) => setRegulationFilter(event.target.value)} aria-label="Filter jenis regulasi">
-                <option value="">Semua regulasi</option>
+              <select className="select w-auto min-w-[130px]" value={regulationFilter} onChange={(event) => setRegulationFilter(event.target.value)} aria-label={tx("Filter jenis regulasi", "Filter regulation type")}>
+                <option value="">{tx("Semua regulasi", "All regulations")}</option>
                 {regulationTypes.map((type) => <option key={type} value={type}>{type}</option>)}
               </select>
-              <select className="select w-auto min-w-[130px]" value={domainFilter} onChange={(event) => setDomainFilter(event.target.value)} aria-label="Filter domain">
-                <option value="">Semua domain</option>
+              <select className="select w-auto min-w-[130px]" value={domainFilter} onChange={(event) => setDomainFilter(event.target.value)} aria-label={tx("Filter domain", "Filter domain")}>
+                <option value="">{tx("Semua domain", "All domains")}</option>
                 {domains.map((domain) => <option key={domain} value={domain}>{titleCase(domain)}</option>)}
               </select>
             </div>
@@ -329,7 +337,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                 width="100%"
                 height="100%"
                 role="img"
-                aria-label="Visualisasi graf pengetahuan hukum interaktif"
+                aria-label={tx("Visualisasi graf pengetahuan hukum interaktif", "Interactive legal knowledge graph visualization")}
                 onWheel={handleWheel}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
@@ -436,7 +444,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                         >
                           {truncate(node.label, 28)}
                         </text>
-                        <title>{node.title || node.label}{demo ? " · data demonstrasi" : " · terverifikasi"}</title>
+                        <title>{node.title || node.label}{demo ? tx(" · data demonstrasi", " · demonstration data") : tx(" · terverifikasi", " · verified")}</title>
                       </g>
                     );
                   })}
@@ -444,42 +452,42 @@ export default function GraphPage({ navigate, initialParams = {} }) {
               </svg>
 
               <div className="absolute left-3 top-3 flex flex-wrap gap-2 rounded-xl border px-2.5 py-2 text-[9px] backdrop-blur" style={{ borderColor: "var(--border)", background: "color-mix(in srgb, var(--surface) 88%, transparent)" }}>
-                {Object.entries(TYPE_LABELS).map(([type, label]) => (
+                {Object.entries(typeLabels).map(([type, label]) => (
                   <span key={type} className="flex items-center gap-1" style={{ color: "var(--muted)" }}>
                     <span className="h-2 w-2 rounded-full" style={{ background: TYPE_COLORS[type] }} /> {label}
                   </span>
                 ))}
               </div>
               <div className="absolute bottom-3 left-3 rounded-lg border px-2 py-1 text-[9px]" style={{ borderColor: "var(--border)", background: "color-mix(in srgb, var(--surface) 88%, transparent)", color: "var(--muted)" }}>
-                Zoom {Math.round(zoom * 100)}% · seret untuk menggeser · gulir untuk zoom
+                {tx(`Zoom ${Math.round(zoom * 100)}% · seret untuk menggeser · gulir untuk zoom`, `Zoom ${Math.round(zoom * 100)}% · drag to pan · scroll to zoom`)}
               </div>
               <div className="absolute right-3 top-3 flex gap-1">
-                <button type="button" className="btn btn-secondary btn-xs" onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))} aria-label="Perbesar">+</button>
-                <button type="button" className="btn btn-secondary btn-xs" onClick={() => setZoom((z) => Math.max(0.45, z - 0.15))} aria-label="Perkecil">−</button>
+                <button type="button" className="btn btn-secondary btn-xs" onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))} aria-label={tx("Perbesar", "Zoom in")}>+</button>
+                <button type="button" className="btn btn-secondary btn-xs" onClick={() => setZoom((z) => Math.max(0.45, z - 0.15))} aria-label={tx("Perkecil", "Zoom out")}>−</button>
               </div>
             </div>
           </Card>
 
           <Card>
-            <SectionHeading title="Jalur relasi terpendek" description="BFS deterministik atas edge primer; jalur disorot pada kanvas." icon="link" />
+            <SectionHeading title={tx("Jalur relasi terpendek", "Shortest relation path")} description={tx("BFS deterministik atas edge primer; jalur disorot pada kanvas.", "Deterministic BFS over primary edges; path is highlighted on the canvas.")} icon="link" />
             <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-              <select className="select" value={pathSource} onChange={(event) => setPathSource(event.target.value)} aria-label="Node awal">
-                <option value="">Node awal...</option>
+              <select className="select" value={pathSource} onChange={(event) => setPathSource(event.target.value)} aria-label={tx("Node awal", "Source node")}>
+                <option value="">{tx("Node awal...", "Start node...")}</option>
                 {nodes.map((node) => <option key={node.id} value={node.id}>{truncate(node.label, 48)}</option>)}
               </select>
-              <select className="select" value={pathTarget} onChange={(event) => setPathTarget(event.target.value)} aria-label="Node tujuan">
-                <option value="">Node tujuan...</option>
+              <select className="select" value={pathTarget} onChange={(event) => setPathTarget(event.target.value)} aria-label={tx("Node tujuan", "Target node")}>
+                <option value="">{tx("Node tujuan...", "Target node...")}</option>
                 {nodes.map((node) => <option key={node.id} value={node.id}>{truncate(node.label, 48)}</option>)}
               </select>
               <button type="button" className="btn btn-secondary" onClick={runPath}>
-                <Icon name="graph" size={14} /> Cari jalur
+                <Icon name="graph" size={14} /> {tx("Cari jalur", "Find path")}
               </button>
             </div>
             {pathError && <div className="mt-2"><ErrorState error={pathError} compact /></div>}
             {path && (
               <div className="mt-3 rounded-xl border p-3" style={{ borderColor: "var(--border)", background: "var(--surface-muted)" }}>
                 <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold" style={{ color: "var(--ink)" }}>
-                  <Badge tone="accent">{path.length} langkah</Badge>
+                  <Badge tone="accent">{path.length} {tx("langkah", "steps")}</Badge>
                   {path.nodes.map((node, index) => (
                     <span key={node.id} className="flex items-center gap-1">
                       {index > 0 && <Icon name="arrowRight" size={12} style={{ color: "var(--muted)" }} />}
@@ -499,16 +507,16 @@ export default function GraphPage({ navigate, initialParams = {} }) {
 
         <aside className="space-y-3">
           <Card>
-            <SectionHeading title="Detail node" description="Pilih node pada kanvas atau dari daftar." icon="graph" />
+            <SectionHeading title={tx("Detail node", "Node detail")} description={tx("Pilih node pada kanvas atau dari daftar.", "Select a node on the canvas or from a list.")} icon="graph" />
             {!selectedId && !selectedEdge && (
-              <EmptyState icon="graph" title="Belum ada node dipilih" description="Klik node untuk melihat status, tetangga, rantai amendemen, dan bukti relasi." />
+              <EmptyState icon="graph" title={tx("Belum ada node dipilih", "No node selected")} description={tx("Klik node untuk melihat status, tetangga, rantai amendemen, dan bukti relasi.", "Click a node to view status, neighbors, amendment chain, and edge evidence.")} />
             )}
             {detailError && <ErrorState error={detailError} compact />}
             {selectedId && nodeDetail && (
               <div className="space-y-3 animate-fade-up">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone="info">{TYPE_LABELS[nodeDetail.node?.type] || nodeDetail.node?.type}</Badge>
+                    <Badge tone="info">{typeLabels[nodeDetail.node?.type] || nodeDetail.node?.type}</Badge>
                     <Badge tone={toneForStatus(nodeDetail.node?.status)}>{nodeDetail.node?.status}</Badge>
                     <Badge tone={nodeDetail.node?.properties?.data_origin === "verified" ? "success" : "warning"}>
                       {sourceKindLabel(nodeDetail.node?.properties?.data_origin)}
@@ -520,11 +528,11 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                 <DataList
                   items={[
                     ["ID", nodeDetail.node?.id],
-                    ["Tahun", nodeDetail.node?.year],
-                    ["Nomor", nodeDetail.node?.number],
-                    ["Berlaku sejak", nodeDetail.node?.effective_date],
+                    [tx("Tahun", "Year"), nodeDetail.node?.year],
+                    [tx("Nomor", "Number"), nodeDetail.node?.number],
+                    [tx("Berlaku sejak", "Effective from"), nodeDetail.node?.effective_date],
                     ["Domain", nodeDetail.node?.properties?.domain],
-                    ["Provenans", nodeDetail.node?.properties?.provenance],
+                    [tx("Provenans", "Provenance"), nodeDetail.node?.properties?.provenance],
                   ]}
                 />
                 {nodeDetail.validity?.warnings?.length > 0 && (
@@ -536,7 +544,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                 )}
                 {nodeDetail.amendment_chain?.chain?.length > 1 && (
                   <div>
-                    <div className="label">Rantai amendemen</div>
+                    <div className="label">{tx("Rantai amendemen", "Amendment chain")}</div>
                     <div className="space-y-1">
                       {nodeDetail.amendment_chain.chain.map((node, index) => (
                         <button key={node.id} type="button" className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[10px] hover:bg-[var(--surface-muted)]" onClick={() => openNode(node.id)}>
@@ -549,7 +557,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                   </div>
                 )}
                 <div>
-                  <div className="label">Relasi ({nodeDetail.neighbors?.length || 0})</div>
+                  <div className="label">{tx("Relasi", "Relations")} ({nodeDetail.neighbors?.length || 0})</div>
                   <div className="max-h-56 space-y-1 overflow-y-auto scroll-thin pr-1">
                     {(nodeDetail.neighbors || []).map((neighbor, index) => (
                       <button
@@ -574,14 +582,14 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                     className="btn btn-secondary btn-xs"
                     onClick={() => navigate("documents", { nodeId: nodeDetail.node?.id, query: nodeDetail.node?.label })}
                   >
-                    <Icon name="documents" size={12} /> Buka dokumen
+                    <Icon name="documents" size={12} /> {tx("Buka dokumen", "Open document")}
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-xs"
-                    onClick={() => navigate("research", { initialQuery: `Analisis hubungan hukum ${nodeDetail.node?.label}` })}
+                    onClick={() => navigate("research", { initialQuery: tx(`Analisis hubungan hukum ${nodeDetail.node?.label}`, `Analyze legal relationships of ${nodeDetail.node?.label}`) })}
                   >
-                    <Icon name="research" size={12} /> Riset hubungan
+                    <Icon name="research" size={12} /> {tx("Riset hubungan", "Research relation")}
                   </button>
                 </div>
               </div>
@@ -598,16 +606,16 @@ export default function GraphPage({ navigate, initialParams = {} }) {
                 <p className="text-[11px] leading-relaxed" style={{ color: "var(--muted)" }}>{selectedEdge.description}</p>
                 <DataList
                   items={[
-                    ["Sumber asli", selectedEdge.original_source],
-                    ["Kutipan pendukung", selectedEdge.supporting_excerpt],
-                    ["Tanggal berlaku", selectedEdge.effective_date],
-                    ["Metode ekstraksi", selectedEdge.extraction_method],
-                    ["Status verifikasi", selectedEdge.verification_status],
-                    ["Asal data", selectedEdge.data_origin],
+                    [tx("Sumber asli", "Original source"), selectedEdge.original_source],
+                    [tx("Kutipan pendukung", "Supporting excerpt"), selectedEdge.supporting_excerpt],
+                    [tx("Tanggal berlaku", "Effective date"), selectedEdge.effective_date],
+                    [tx("Metode ekstraksi", "Extraction method"), selectedEdge.extraction_method],
+                    [tx("Status verifikasi", "Verification status"), selectedEdge.verification_status],
+                    [tx("Asal data", "Data origin"), selectedEdge.data_origin],
                   ]}
                 />
                 <button type="button" className="btn btn-ghost btn-xs" onClick={() => setSelectedEdge(null)}>
-                  <Icon name="chevronLeft" size={12} /> Kembali ke node
+                  <Icon name="chevronLeft" size={12} /> {tx("Kembali ke node", "Back to node")}
                 </button>
               </div>
             )}
@@ -615,10 +623,10 @@ export default function GraphPage({ navigate, initialParams = {} }) {
 
           {validation && (
             <Card>
-              <SectionHeading title="Konsistensi graf" icon="shield" />
+              <SectionHeading title={tx("Konsistensi graf", "Graph consistency")} icon="shield" />
               <div className="flex items-center gap-2 text-[11px] font-semibold" style={{ color: validation.valid ? "var(--success)" : "var(--danger)" }}>
                 <StatusDot status={validation.valid ? "ok" : "failed"} />
-                {validation.valid ? "Lolos pemeriksaan" : "Perlu perhatian"}
+                {validation.valid ? tx("Lolos pemeriksaan", "Passed checks") : tx("Perlu perhatian", "Needs attention")}
               </div>
               <div className="mt-1.5 text-[10px]" style={{ color: "var(--muted)" }}>
                 {validation.checked_nodes} node · {validation.checked_edges} edge · backend {validation.storage_backend}
@@ -626,7 +634,7 @@ export default function GraphPage({ navigate, initialParams = {} }) {
               {validation.errors?.length > 0 && (
                 <details className="mt-2">
                   <summary className="cursor-pointer text-[10px] font-semibold" style={{ color: "var(--warning)" }}>
-                    {validation.errors.length} temuan
+                    {validation.errors.length} {tx("temuan", "findings")}
                   </summary>
                   <ul className="mt-1 space-y-1">
                     {validation.errors.slice(0, 8).map((item, index) => (

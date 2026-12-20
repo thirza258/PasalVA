@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Sidebar from "./components/layout/Sidebar";
-import { PAGE_LABELS, PRIMARY_NAV, pageFromPath, pathForPage } from "./components/layout/navigation";
+import { PRIMARY_NAV, getNavItems, getPageLabel, pageFromPath, pathForPage } from "./components/layout/navigation";
 import TopBar from "./components/layout/TopBar";
 import VoicePanel from "./components/layout/VoicePanel";
 import Icon from "./components/ui/Icon";
 import { ToastProvider } from "./components/ui/Toast";
 import { useAsyncData } from "./hooks/useAsyncData";
 import { useLocalStorageState } from "./hooks/useLocalStorageState";
+import { I18nProvider } from "./i18n/I18nProvider";
+import { useI18n } from "./i18n/i18nContext";
 import { getReadiness } from "./lib/api";
 import OverviewPage from "./pages/OverviewPage";
 import LandingPage from "./pages/LandingPage";
@@ -42,18 +44,21 @@ class AppErrorBoundary extends React.Component {
 
   render() {
     if (this.state.error) {
+      const tx = this.props.tx || ((idText) => idText);
       return (
         <div className="flex min-h-[60vh] items-center justify-center p-6">
           <div className="card max-w-lg p-6 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl" style={{ background: "var(--danger-soft)", color: "var(--danger)" }}>
               <Icon name="alert" size={22} />
             </div>
-            <h1 className="mt-3 text-base font-bold" style={{ color: "var(--ink)" }}>Terjadi kesalahan antarmuka</h1>
+            <h1 className="mt-3 text-base font-bold" style={{ color: "var(--ink)" }}>
+              {tx("Terjadi kesalahan antarmuka", "Interface error occurred")}
+            </h1>
             <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--muted)" }}>
-              {this.state.error?.message || "Komponen gagal dirender. Muat ulang halaman untuk mencoba lagi."}
+              {this.state.error?.message || tx("Komponen gagal dirender. Muat ulang halaman untuk mencoba lagi.", "Component failed to render. Reload the page to try again.")}
             </p>
             <button type="button" className="btn btn-primary mt-4" onClick={() => window.location.reload()}>
-              <Icon name="refresh" size={14} /> Muat ulang
+              <Icon name="refresh" size={14} /> {tx("Muat ulang", "Reload")}
             </button>
           </div>
         </div>
@@ -64,6 +69,7 @@ class AppErrorBoundary extends React.Component {
 }
 
 function AppContent() {
+  const { locale, tx } = useI18n();
   const [activePage, setActivePage] = useState(() => pageFromPath(window.location.pathname) || "landing");
   const [pageParams, setPageParams] = useState({});
   const [theme, setTheme] = useLocalStorageState("pasalva.theme", "dark");
@@ -138,14 +144,16 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    const label = PAGE_LABELS[activePage] || PAGE_LABELS.overview;
+    const label = getPageLabel(activePage, locale);
     const path = pathForPage(activePage);
     document.title = `${label} — PasalVA · Indonesian Legal Intelligence`;
     document.getElementById("canonical-link")?.setAttribute(
       "href",
       `https://law.nevatal.id${path}`,
     );
-  }, [activePage]);
+  }, [activePage, locale]);
+
+  const mobileNavItems = useMemo(() => getNavItems(PRIMARY_NAV.slice(0, 5), locale), [locale]);
 
   const toggleTheme = useCallback(() => {
     setTheme((current) => (current === "light" ? "dark" : "light"));
@@ -239,7 +247,7 @@ function AppContent() {
 
         <main className="flex-1 px-4 pb-20 pt-5 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-[1500px]">
-            <AppErrorBoundary key={activePage}>{page}</AppErrorBoundary>
+            <AppErrorBoundary key={activePage} tx={tx}>{page}</AppErrorBoundary>
           </div>
         </main>
 
@@ -268,7 +276,12 @@ function AppContent() {
             </a>{" "}
             for educational purposes.
           </div>
-          <div className="mt-1">Evidence first, reasoning second, conclusions last · Bukan pengganti nasihat hukum profesional</div>
+          <div className="mt-1">
+            {tx(
+              "Evidence first, reasoning second, conclusions last · Bukan pengganti nasihat hukum profesional",
+              "Evidence first, reasoning second, conclusions last · Not a substitute for professional legal advice",
+            )}
+          </div>
         </footer>
       </div>
 
@@ -283,9 +296,9 @@ function AppContent() {
       <nav
         className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-30 hidden border-t px-1 py-1.5 backdrop-blur-lg md:hidden no-print"
         style={{ background: "color-mix(in srgb, var(--surface) 94%, transparent)", borderColor: "var(--border)" }}
-        aria-label="Navigasi bawah"
+        aria-label={tx("Navigasi bawah", "Bottom navigation")}
       >
-        {PRIMARY_NAV.slice(0, 5).map((item) => (
+        {mobileNavItems.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -304,7 +317,7 @@ function AppContent() {
           style={{ color: "var(--muted)" }}
         >
           <Icon name="menu" size={17} />
-          <span className="text-[8px] font-semibold">Lainnya</span>
+          <span className="text-[8px] font-semibold">{tx("Lainnya", "More")}</span>
         </button>
       </nav>
     </div>
@@ -313,8 +326,10 @@ function AppContent() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <AppContent />
-    </ToastProvider>
+    <I18nProvider>
+      <ToastProvider>
+        <AppContent />
+      </ToastProvider>
+    </I18nProvider>
   );
 }

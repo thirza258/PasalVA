@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { useI18n } from "../i18n/i18nContext";
 import Icon from "../components/ui/Icon";
 import Markdown from "../components/ui/Markdown";
 import {
   Badge,
   Card,
-  DataList,
   EmptyState,
   ErrorState,
   PageHeader,
@@ -15,29 +15,27 @@ import { useToast } from "../components/ui/toastContext";
 import { checkCompliance } from "../lib/api";
 import { formatDate, riskLevelLabel, toneForStatus } from "../lib/format";
 
-const MODES = [
-  { id: "scenario", label: "Skenario umum", description: "Fakta atau situasi hukum", icon: "scale" },
-  { id: "contract", label: "Klausul kontrak", description: "Syarat dan ketentuan", icon: "fileText" },
-  { id: "employment", label: "Ketenagakerjaan", description: "PHK, mutasi, upah", icon: "user" },
-  { id: "consumer", label: "Perlindungan konsumen", description: "Klausula baku, produk", icon: "shield" },
-  { id: "business", label: "Regulasi bisnis", description: "Perizinan dan operasional", icon: "globe" },
-];
-
 const SAMPLES = [
   {
-    label: "PHK tanpa SP",
+    id: "phk",
+    labelId: "PHK tanpa SP",
+    labelEn: "Dismissal without warning",
     mode: "employment",
     text: "Perusahaan memutus hubungan kerja seorang buruh tanpa surat peringatan dan tanpa membayar pesangon karena pekerja menolak mutasi ke luar kota. Pekerja telah bekerja selama 6 tahun.",
     domains: ["employment_law"],
   },
   {
-    label: "Klausula struk",
+    id: "struk",
+    labelId: "Klausula struk",
+    labelEn: "Receipt clause",
     mode: "consumer",
     text: "Toko mencantumkan klausula pada struk: “Barang yang sudah dibeli tidak dapat ditukar atau dikembalikan, dan pelaku usaha tidak bertanggung jawab atas kerusakan barang.”",
     domains: ["consumer_protection"],
   },
   {
-    label: "Kontrak kerja",
+    id: "kontrak",
+    labelId: "Kontrak kerja",
+    labelEn: "Employment contract",
     mode: "contract",
     text: "Perjanjian kerja menetapkan perusahaan berhak memindahkan pekerja ke lokasi mana pun tanpa persetujuan, dan menolak mutasi dianggap pengunduran diri.",
     clauses: ["Perusahaan berhak memindahkan pekerja ke lokasi mana pun tanpa persetujuan.", "Penolakan mutasi dianggap pengunduran diri."],
@@ -48,6 +46,7 @@ const SAMPLES = [
 const RISK_ORDER = ["critical", "high", "medium", "low", "informational"];
 
 export default function CompliancePage({ navigate, settings }) {
+  const { tx } = useI18n();
   const { success, error: toastError } = useToast();
   const [mode, setMode] = useState("scenario");
   const [scenario, setScenario] = useState("");
@@ -58,13 +57,21 @@ export default function CompliancePage({ navigate, settings }) {
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
 
+  const modes = [
+    { id: "scenario", label: tx("Skenario umum", "General scenario"), description: tx("Fakta atau situasi hukum", "Legal facts or situation"), icon: "scale" },
+    { id: "contract", label: tx("Klausul kontrak", "Contract clauses"), description: tx("Syarat dan ketentuan", "Terms and conditions"), icon: "fileText" },
+    { id: "employment", label: tx("Ketenagakerjaan", "Employment"), description: tx("PHK, mutasi, upah", "Dismissal, transfer, wages"), icon: "user" },
+    { id: "consumer", label: tx("Perlindungan konsumen", "Consumer protection"), description: tx("Klausula baku, produk", "Standard clauses, products"), icon: "shield" },
+    { id: "business", label: tx("Regulasi bisnis", "Business regulation"), description: tx("Perizinan dan operasional", "Licensing and operations"), icon: "globe" },
+  ];
+
   const toggleDomain = (domain) =>
     setDomains((current) => (current.includes(domain) ? current.filter((item) => item !== domain) : [...current, domain]));
 
   const run = async (event) => {
     event?.preventDefault?.();
     if (scenario.trim().length < 10) {
-      setError(new Error("Tuliskan skenario minimal 10 karakter agar dapat dianalisis."));
+      setError(new Error(tx("Tuliskan skenario minimal 10 karakter agar dapat dianalisis.", "Write a scenario of at least 10 characters for analysis.")));
       return;
     }
     setIsLoading(true);
@@ -78,10 +85,10 @@ export default function CompliancePage({ navigate, settings }) {
         asOfDate,
       });
       setResult(data);
-      success("Analisis kepatuhan selesai. Risiko dan bukti dapat diperiksa.");
+      success(tx("Analisis kepatuhan selesai. Risiko dan bukti dapat diperiksa.", "Compliance analysis finished. Risks and evidence are ready to inspect."));
     } catch (err) {
       setError(err);
-      toastError(err.message || "Analisis kepatuhan gagal.");
+      toastError(err.message || tx("Analisis kepatuhan gagal.", "Compliance analysis failed."));
     } finally {
       setIsLoading(false);
     }
@@ -94,16 +101,19 @@ export default function CompliancePage({ navigate, settings }) {
     <div className="animate-fade-up">
       <PageHeader
         eyebrow="Compliance Workspace"
-        title="Analisis Kepatuhan"
-        description="Uji skenario atau klausul terhadap peraturan Indonesia. Sistem tidak memberi kesimpulan definitif bila bukti tidak memadai."
+        title={tx("Analisis Kepatuhan", "Compliance Analysis")}
+        description={tx(
+          "Uji skenario atau klausul terhadap peraturan Indonesia. Sistem tidak memberi kesimpulan definitif bila bukti tidak memadai.",
+          "Test scenarios or clauses against Indonesian regulations. The system abstains from definitive conclusions when evidence is insufficient.",
+        )}
       />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
         <Card>
-          <SectionHeading title="Input analisis" description="Pilih konteks, tulis fakta, dan tentukan tanggal keberlakuan." icon="shield" />
+          <SectionHeading title={tx("Input analisis", "Analysis input")} description={tx("Pilih konteks, tulis fakta, dan tentukan tanggal keberlakuan.", "Select context, describe facts, and choose the effective date.")} icon="shield" />
           <form onSubmit={run}>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {MODES.map((item) => (
+              {modes.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -122,10 +132,10 @@ export default function CompliancePage({ navigate, settings }) {
             </div>
 
             <div className="mt-3 flex flex-wrap gap-1.5">
-              <span className="mr-1 self-center text-[10px] font-semibold uppercase" style={{ color: "var(--muted)" }}>Contoh</span>
+              <span className="mr-1 self-center text-[10px] font-semibold uppercase" style={{ color: "var(--muted)" }}>{tx("Contoh", "Samples")}</span>
               {SAMPLES.map((sample) => (
                 <button
-                  key={sample.label}
+                  key={sample.id}
                   type="button"
                   className="chip"
                   onClick={() => {
@@ -135,49 +145,49 @@ export default function CompliancePage({ navigate, settings }) {
                     setDomains(sample.domains || []);
                   }}
                 >
-                  {sample.label}
+                  {tx(sample.labelId, sample.labelEn)}
                 </button>
               ))}
             </div>
 
             <div className="mt-3">
-              <label className="label" htmlFor="scenario">Skenario / fakta</label>
+              <label className="label" htmlFor="scenario">{tx("Skenario / fakta", "Scenario / facts")}</label>
               <textarea
                 id="scenario"
                 rows={7}
                 className="textarea leading-relaxed"
                 value={scenario}
                 onChange={(event) => setScenario(event.target.value)}
-                placeholder="Jelaskan fakta, pihak, tindakan, dan konteks perjanjian..."
+                placeholder={tx("Jelaskan fakta, pihak, tindakan, dan konteks perjanjian...", "Describe the facts, parties, actions, and agreement context...")}
               />
               <div className="mt-1 text-right text-[9px]" style={{ color: "var(--muted)" }}>{scenario.length}/10.000</div>
             </div>
 
             <div className="mt-2">
-              <label className="label" htmlFor="clauses">Klausul kontrak (satu per baris, opsional)</label>
+              <label className="label" htmlFor="clauses">{tx("Klausul kontrak (satu per baris, opsional)", "Contract clauses (one per line, optional)")}</label>
               <textarea
                 id="clauses"
                 rows={3}
                 className="textarea leading-relaxed"
                 value={clauses}
                 onChange={(event) => setClauses(event.target.value)}
-                placeholder="Klausul 1&#10;Klausul 2"
+                placeholder={tx("Klausul 1\nKlausul 2", "Clause 1\nClause 2")}
               />
             </div>
 
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <div>
-                <label className="label" htmlFor="compliance-date">Tanggal penelitian</label>
+                <label className="label" htmlFor="compliance-date">{tx("Tanggal penelitian", "Research date")}</label>
                 <input id="compliance-date" type="date" className="input" value={asOfDate} onChange={(event) => setAsOfDate(event.target.value)} />
               </div>
               <div>
-                <label className="label">Domain prioritas</label>
+                <label className="label">{tx("Domain prioritas", "Priority domains")}</label>
                 <div className="flex flex-wrap gap-1">
                   {[
-                    ["employment_law", "Ketenagakerjaan"],
-                    ["consumer_protection", "Konsumen"],
-                    ["business_law", "Bisnis"],
-                    ["criminal_law", "Pidana"],
+                    ["employment_law", tx("Ketenagakerjaan", "Employment")],
+                    ["consumer_protection", tx("Konsumen", "Consumer")],
+                    ["business_law", tx("Bisnis", "Business")],
+                    ["criminal_law", tx("Pidana", "Criminal")],
                   ].map(([id, label]) => (
                     <button key={id} type="button" className={`chip text-[9px] ${domains.includes(id) ? "chip-accent" : ""}`} onClick={() => toggleDomain(id)}>
                       {label}
@@ -189,7 +199,7 @@ export default function CompliancePage({ navigate, settings }) {
 
             <button type="submit" className="btn btn-primary mt-4 w-full" disabled={isLoading || scenario.trim().length < 10}>
               {isLoading ? <Spinner size={15} /> : <Icon name="shield" size={15} />}
-              {isLoading ? "Menganalisis kepatuhan..." : "Analisis kepatuhan"}
+              {isLoading ? tx("Menganalisis kepatuhan...", "Analyzing compliance...") : tx("Analisis kepatuhan", "Analyze compliance")}
             </button>
           </form>
 
@@ -197,7 +207,10 @@ export default function CompliancePage({ navigate, settings }) {
             <div className="flex items-start gap-2">
               <Icon name="info" size={14} style={{ color: "var(--accent)" }} className="mt-0.5 shrink-0" />
               <p className="text-[10px] leading-relaxed" style={{ color: "var(--muted)" }}>
-                Hasil adalah triase risiko berbasis bukti, bukan opini hukum final. Setiap risiko wajib diverifikasi pada teks resmi dan, bila perlu, konsultan hukum.
+                {tx(
+                  "Hasil adalah triase risiko berbasis bukti, bukan opini hukum final. Setiap risiko wajib diverifikasi pada teks resmi dan, bila perlu, konsultan hukum.",
+                  "Results are evidence-based risk triage, not a final legal opinion. Every finding should be verified against official text and legal counsel where needed.",
+                )}
               </p>
             </div>
           </div>
@@ -209,8 +222,11 @@ export default function CompliancePage({ navigate, settings }) {
             <Card>
               <EmptyState
                 icon="shield"
-                title="Belum ada analisis kepatuhan"
-                description="Isi skenario di kiri. Hasil akan memuat ringkasan risiko, ketentuan yang berlaku, bukti, penjelasan, status verifikasi, dan langkah berikutnya."
+                title={tx("Belum ada analisis kepatuhan", "No compliance analysis yet")}
+                description={tx(
+                  "Isi skenario di kiri. Hasil akan memuat ringkasan risiko, ketentuan yang berlaku, bukti, penjelasan, status verifikasi, dan langkah berikutnya.",
+                  "Fill out the scenario on the left. Results include risk summary, applicable provisions, evidence, explanation, verification status, and next steps.",
+                )}
               />
             </Card>
           )}
@@ -219,8 +235,10 @@ export default function CompliancePage({ navigate, settings }) {
               <div className="flex items-center gap-3">
                 <Spinner size={20} />
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--ink)" }}>Menjalankan riset kepatuhan komprehensif</div>
-                  <p className="mt-0.5 text-[10px]" style={{ color: "var(--muted)" }}>Retrieval, audit temporal, deteksi konflik, dan validasi sitasi sedang berjalan.</p>
+                  <div className="text-xs font-semibold" style={{ color: "var(--ink)" }}>{tx("Menjalankan riset kepatuhan komprehensif", "Running comprehensive compliance research")}</div>
+                  <p className="mt-0.5 text-[10px]" style={{ color: "var(--muted)" }}>
+                    {tx("Retrieval, audit temporal, deteksi konflik, dan validasi sitasi sedang berjalan.", "Retrieval, temporal audit, conflict detection, and citation validation in progress.")}
+                  </p>
                 </div>
               </div>
               <div className="mt-4 skeleton h-3 w-3/4" />
@@ -243,9 +261,9 @@ export default function CompliancePage({ navigate, settings }) {
 
               <Card>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3" style={{ borderColor: "var(--border)" }}>
-                  <SectionHeading title="Risiko teridentifikasi" description={`${risks.length} temuan, diurutkan dari tingkat tertinggi.`} icon="alert" />
+                  <SectionHeading title={tx("Risiko teridentifikasi", "Identified risks")} description={tx(`${risks.length} temuan, diurutkan dari tingkat tertinggi.`, `${risks.length} findings, sorted from highest severity.`)} icon="alert" />
                   <Badge tone={result.verification?.evidence_status === "sufficient" ? "success" : "warning"}>
-                    Bukti {result.verification?.evidence_status || "unknown"}
+                    {tx("Bukti", "Evidence")} {result.verification?.evidence_status || "unknown"}
                   </Badge>
                 </div>
                 <div className="mt-3 space-y-2.5">
@@ -264,13 +282,13 @@ export default function CompliancePage({ navigate, settings }) {
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge tone={toneForStatus(risk.level)}>{riskLevelLabel(risk.level)}</Badge>
                           <Badge tone="neutral">{risk.verification_status}</Badge>
-                          <span className="ml-auto text-[9px]" style={{ color: "var(--muted)" }}>keyakinan {risk.confidence}</span>
+                          <span className="ml-auto text-[9px]" style={{ color: "var(--muted)" }}>{tx("keyakinan", "confidence")} {risk.confidence}</span>
                         </div>
                         <div className="mt-2 text-xs font-semibold" style={{ color: "var(--ink)" }}>{risk.description}</div>
                         {risk.provision && <div className="mt-1 text-[10px] font-mono" style={{ color: "var(--accent)" }}>{risk.provision}</div>}
                         <p className="mt-1.5 text-[11px] leading-relaxed" style={{ color: "var(--ink-soft)" }}>{risk.explanation}</p>
                         <div className="mt-2 rounded-lg border p-2" style={{ borderColor: "var(--border)", background: "var(--surface-muted)" }}>
-                          <div className="text-[9px] font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>Langkah berikutnya</div>
+                          <div className="text-[9px] font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>{tx("Langkah berikutnya", "Next step")}</div>
                           <div className="mt-0.5 text-[10px] leading-relaxed" style={{ color: "var(--ink-soft)" }}>{risk.recommended_next_step}</div>
                         </div>
                         {risk.evidence_ids?.filter(Boolean).length > 0 && (
@@ -289,8 +307,8 @@ export default function CompliancePage({ navigate, settings }) {
 
               <Card>
                 <SectionHeading
-                  title="Opini dan dasar analisis"
-                  description="Bagian interpretasi adalah keluaran AI, bukan teks resmi. Sumber asli tersedia di bawah."
+                  title={tx("Opini dan dasar analisis", "Opinion and legal basis")}
+                  description={tx("Bagian interpretasi adalah keluaran AI, bukan teks resmi. Sumber asli tersedia di bawah.", "The interpretation section is AI output, not official text. Original sources are listed below.")}
                   icon="scale"
                 />
                 <Markdown
@@ -305,9 +323,9 @@ export default function CompliancePage({ navigate, settings }) {
               </Card>
 
               <Card>
-                <SectionHeading title="Sumber dan bukti" description={`${result.applicable_sources?.length || 0} ketentuan diaudit pada ${formatDate(result.temporal_verification?.as_of_date)}.`} icon="documents" />
+                <SectionHeading title={tx("Sumber dan bukti", "Sources and evidence")} description={tx(`${result.applicable_sources?.length || 0} ketentuan diaudit pada ${formatDate(result.temporal_verification?.as_of_date)}.`, `${result.applicable_sources?.length || 0} provisions audited as of ${formatDate(result.temporal_verification?.as_of_date)}.`)} icon="documents" />
                 {result.applicable_sources?.length === 0 ? (
-                  <EmptyState icon="alert" title="Tidak ada sumber" description="Jangan mengambil keputusan tanpa bukti hukum yang memadai." />
+                  <EmptyState icon="alert" title={tx("Tidak ada sumber", "No sources")} description={tx("Jangan mengambil keputusan tanpa bukti hukum yang memadai.", "Do not make decisions without sufficient legal evidence.")} />
                 ) : (
                   <div className="space-y-1.5">
                     {result.applicable_sources?.map((source) => (

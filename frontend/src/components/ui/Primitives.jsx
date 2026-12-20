@@ -1,4 +1,5 @@
 import React from "react";
+import { useI18n } from "../../i18n/i18nContext";
 import Icon from "./Icon";
 
 export function PageHeader({ eyebrow, title, description, actions, children }) {
@@ -145,6 +146,7 @@ export function EmptyState({ title, description, icon = "layers", action }) {
 }
 
 export function ErrorState({ error, onRetry, compact = false }) {
+  const { t } = useI18n();
   return (
     <div
       className={`rounded-xl border flex items-start gap-3 ${compact ? "p-3" : "p-5"}`}
@@ -154,16 +156,16 @@ export function ErrorState({ error, onRetry, compact = false }) {
       <Icon name="alert" size={18} style={{ color: "var(--danger)" }} className="mt-0.5 shrink-0" />
       <div className="min-w-0 flex-1">
         <div className="text-sm font-semibold" style={{ color: "var(--danger)" }}>
-          Tidak dapat memuat data
+          {t("common.cannotLoad")}
         </div>
         <p className="text-xs mt-1 leading-relaxed" style={{ color: "var(--ink-soft)" }}>
-          {error?.message || "Terjadi kesalahan yang tidak diketahui."}
+          {error?.message || t("common.unknownError")}
         </p>
       </div>
       {onRetry && (
         <button type="button" onClick={onRetry} className="btn btn-secondary btn-xs shrink-0">
           <Icon name="refresh" size={12} />
-          Coba lagi
+          {t("common.retry")}
         </button>
       )}
     </div>
@@ -171,8 +173,9 @@ export function ErrorState({ error, onRetry, compact = false }) {
 }
 
 export function LoadingBlock({ lines = 3, className = "" }) {
+  const { t } = useI18n();
   return (
-    <div className={`space-y-3 ${className}`} role="status" aria-label="Memuat data">
+    <div className={`space-y-3 ${className}`} role="status" aria-label={t("common.loading")}>
       {Array.from({ length: lines }).map((_, index) => (
         <div
           key={index}
@@ -264,12 +267,13 @@ export function Tabs({ tabs, active, onChange, className = "" }) {
 }
 
 export function Modal({ open, onClose, title, description, children, footer, wide = false }) {
+  const { t } = useI18n();
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
       <button
         type="button"
-        aria-label="Tutup"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
         onClick={onClose}
       />
@@ -283,7 +287,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
               <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>{description}</p>
             )}
           </div>
-          <button type="button" onClick={onClose} className="btn btn-ghost btn-xs" aria-label="Tutup">
+          <button type="button" onClick={onClose} className="btn btn-ghost btn-xs" aria-label={t("common.close")}>
             <Icon name="close" size={16} />
           </button>
         </div>

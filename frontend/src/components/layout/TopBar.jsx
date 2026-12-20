@@ -1,7 +1,6 @@
+import { useI18n } from "../../i18n/i18nContext";
 import Icon from "../ui/Icon";
-import { PRIMARY_NAV, SECONDARY_NAV } from "./navigation";
-
-const ALL_NAV = [...PRIMARY_NAV, ...SECONDARY_NAV];
+import { getPageLabel } from "./navigation";
 
 export default function TopBar({
   activePage,
@@ -11,7 +10,9 @@ export default function TopBar({
   openVoice,
   health,
 }) {
-  const current = ALL_NAV.find((item) => item.id === activePage);
+  const { locale, toggleLocale, t, tx } = useI18n();
+  const currentLabel = getPageLabel(activePage, locale);
+
   return (
     <header
       className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b px-4 backdrop-blur-lg sm:px-6 no-print"
@@ -20,7 +21,7 @@ export default function TopBar({
         borderColor: "var(--border)",
       }}
     >
-      <button type="button" className="btn btn-ghost btn-xs md:hidden" onClick={openMobile} aria-label="Buka navigasi">
+      <button type="button" className="btn btn-ghost btn-xs md:hidden" onClick={openMobile} aria-label={tx("Buka navigasi", "Open navigation")}>
         <Icon name="menu" size={18} />
       </button>
 
@@ -28,7 +29,7 @@ export default function TopBar({
         <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: "var(--muted)" }}>
           <span>PasalVA</span>
           <Icon name="chevronRight" size={10} />
-          <span style={{ color: "var(--ink-soft)" }}>{current?.label || "Workspace"}</span>
+          <span style={{ color: "var(--ink-soft)" }}>{currentLabel || "Workspace"}</span>
         </div>
       </div>
 
@@ -45,7 +46,7 @@ export default function TopBar({
           }}
         />
         <span className="text-[10px] font-semibold" style={{ color: "var(--muted)" }}>
-          {health?.status === "ready" ? "Sistem siap" : health?.status === "degraded" ? "Terdegradasi" : "Memeriksa"}
+          {health?.status === "ready" ? t("status.ready") : health?.status === "degraded" ? t("status.degraded") : t("status.checking")}
         </span>
       </div>
 
@@ -53,18 +54,28 @@ export default function TopBar({
         type="button"
         onClick={openVoice}
         className="btn btn-secondary btn-xs"
-        title="Mode suara aksesibilitas"
+        title={tx("Mode suara aksesibilitas", "Voice accessibility mode")}
       >
         <Icon name="mic" size={14} />
-        <span className="hidden sm:inline">Suara</span>
+        <span className="hidden sm:inline">{tx("Suara", "Voice")}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={toggleLocale}
+        className="btn btn-ghost btn-xs font-bold tracking-wider"
+        aria-label={locale === "en" ? t("common.switchToIndonesian") : t("common.switchToEnglish")}
+        title={locale === "en" ? t("common.switchToIndonesian") : t("common.switchToEnglish")}
+      >
+        {locale === "en" ? "EN" : "ID"}
       </button>
 
       <button
         type="button"
         onClick={toggleTheme}
         className="btn btn-ghost btn-xs"
-        aria-label={theme === "dark" ? "Aktifkan tema terang" : "Aktifkan tema gelap"}
-        title={theme === "dark" ? "Tema terang" : "Tema gelap"}
+        aria-label={theme === "dark" ? t("common.enableLightTheme") : t("common.enableDarkTheme")}
+        title={theme === "dark" ? t("common.lightTheme") : t("common.darkTheme")}
       >
         <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
       </button>

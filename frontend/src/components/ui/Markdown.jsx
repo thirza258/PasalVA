@@ -1,11 +1,12 @@
 import React from "react";
+import { useI18n } from "../../i18n/i18nContext";
 
 const CITATION_RE =
   /(Pasal\s+\d+[A-Za-z]?(?:\s+ayat\s*\(?\d+\)?)?(?:\s+huruf\s+[a-z])?|(?:UU|PP|Perpres|Undang-Undang|Peraturan\s+Pemerintah|Peraturan\s+Presiden)\s+(?:No\.?\s*|Nomor\s*)?\d+(?:\s*Tahun\s*|\/)\s*\d{4})/gi;
 
 const LINK_RE = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
 
-function CitationSpan({ text, onCitation }) {
+function CitationSpan({ text, onCitation, title }) {
   if (!onCitation) return text;
   const parts = [];
   let last = 0;
@@ -19,7 +20,7 @@ function CitationSpan({ text, onCitation }) {
         onClick={() => onCitation(match[0])}
         className="rounded px-0.5 underline decoration-dotted underline-offset-2 transition hover:opacity-80"
         style={{ color: "var(--accent)", background: "transparent" }}
-        title="Buka rujukan ini di Penjelajah Dokumen"
+        title={title}
       >
         {match[0]}
       </button>,
@@ -31,13 +32,13 @@ function CitationSpan({ text, onCitation }) {
   return parts;
 }
 
-function Inline({ text = "", onCitation }) {
+function Inline({ text = "", onCitation, citationTitle }) {
   const nodes = [];
   let cursor = 0;
   const combined = new RegExp(`${LINK_RE.source}|\\*\\*([^*]+)\\*\\*|` + "`([^`]+)`", "g");
   for (const match of text.matchAll(combined)) {
     const index = match.index ?? 0;
-    if (index > cursor) nodes.push(<CitationSpan key={`t-${cursor}`} text={text.slice(cursor, index)} onCitation={onCitation} />);
+    if (index > cursor) nodes.push(<CitationSpan key={`t-${cursor}`} text={text.slice(cursor, index)} onCitation={onCitation} title={citationTitle} />);
     if (match[1] && match[2]) {
       nodes.push(
         <a
@@ -59,7 +60,7 @@ function Inline({ text = "", onCitation }) {
     cursor = index + match[0].length;
   }
   if (cursor < text.length) {
-    nodes.push(<CitationSpan key={`t-${cursor}`} text={text.slice(cursor)} onCitation={onCitation} />);
+    nodes.push(<CitationSpan key={`t-${cursor}`} text={text.slice(cursor)} onCitation={onCitation} title={citationTitle} />);
   }
   return nodes.length ? nodes : text;
 }
@@ -73,6 +74,8 @@ function Inline({ text = "", onCitation }) {
  * inject markup.
  */
 export default function Markdown({ content = "", onCitation, className = "" }) {
+  const { t } = useI18n();
+  const citationTitle = t("common.citationTitle");
   const lines = String(content || "").split("\n");
   const blocks = [];
   let list = null;
@@ -83,7 +86,7 @@ export default function Markdown({ content = "", onCitation, className = "" }) {
     if (!paragraph.length) return;
     blocks.push(
       <p key={`p-${blocks.length}`}>
-        <Inline text={paragraph.join(" ")} onCitation={onCitation} />
+        <Inline text={paragraph.join(" ")} onCitation={onCitation} citationTitle={citationTitle} />
       </p>,
     );
     paragraph = [];
@@ -97,7 +100,7 @@ export default function Markdown({ content = "", onCitation, className = "" }) {
         className={list.ordered ? "list-decimal pl-5 my-2 space-y-1" : "list-disc pl-5 my-2 space-y-1"}
       >
         {list.items.map((item, index) => (
-          <li key={index}><Inline text={item} onCitation={onCitation} /></li>
+          <li key={index}><Inline text={item} onCitation={onCitation} citationTitle={citationTitle} /></li>
         ))}
       </Tag>,
     );
@@ -107,7 +110,7 @@ export default function Markdown({ content = "", onCitation, className = "" }) {
     if (!quote) return;
     blocks.push(
       <blockquote key={`q-${blocks.length}`} className="border-l-2 pl-3 my-2 italic" style={{ borderColor: "var(--accent)", color: "var(--muted)" }}>
-        <Inline text={quote.join(" ")} onCitation={onCitation} />
+        <Inline text={quote.join(" ")} onCitation={onCitation} citationTitle={citationTitle} />
       </blockquote>,
     );
     quote = null;
@@ -135,7 +138,7 @@ export default function Markdown({ content = "", onCitation, className = "" }) {
           className={level <= 2 ? "text-base font-bold mt-4 mb-2" : "text-sm font-bold mt-3 mb-1.5"}
           style={{ color: "var(--ink)" }}
         >
-          <Inline text={heading[2].replace(/\*\*/g, "")} onCitation={onCitation} />
+          <Inline text={heading[2].replace(/\*\*/g, "")} onCitation={onCitation} citationTitle={citationTitle} />
         </Tag>,
       );
       return;
@@ -170,12 +173,13 @@ export default function Markdown({ content = "", onCitation, className = "" }) {
 
   return (
     <div className={`legal-prose ${className}`}>
-      {blocks.length ? blocks : <p style={{ color: "var(--muted)" }}>Tidak ada konten.</p>}
+      {blocks.length ? blocks : <p style={{ color: "var(--muted)" }}>{t("common.noContent")}</p>}
     </div>
   );
 }
 
 export function CitationList({ items = [], onCitation }) {
+  const { t } = useI18n();
   if (!items.length) return null;
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -185,7 +189,7 @@ export function CitationList({ items = [], onCitation }) {
           key={typeof item === "string" ? item : item.doc_id || item.citation}
           className="chip chip-accent text-left hover:opacity-80"
           onClick={() => onCitation?.(item)}
-          title="Buka sumber"
+          title={t("common.openSource")}
         >
           {typeof item === "string" ? item : item.citation}
         </button>

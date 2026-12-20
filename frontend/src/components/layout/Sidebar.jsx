@@ -1,5 +1,6 @@
+import { useI18n } from "../../i18n/i18nContext";
 import Icon from "../ui/Icon";
-import { PRIMARY_NAV, SECONDARY_NAV } from "./navigation";
+import { PRIMARY_NAV, SECONDARY_NAV, getNavItems } from "./navigation";
 
 function NavButton({ item, active, collapsed, onClick }) {
   return (
@@ -26,6 +27,10 @@ export default function Sidebar({
   closeMobile,
   health,
 }) {
+  const { locale, t, tx } = useI18n();
+  const primaryNav = getNavItems(PRIMARY_NAV, locale);
+  const secondaryNav = getNavItems(SECONDARY_NAV, locale);
+
   const body = (
     <>
       <div className={`flex items-center gap-3 px-3 pb-5 pt-4 ${collapsed ? "justify-center" : ""}`}>
@@ -38,7 +43,7 @@ export default function Sidebar({
           }}
           className={`flex min-w-0 items-center gap-3 ${collapsed ? "justify-center" : ""}`}
           style={{ textDecoration: "none" }}
-          aria-label="PasalVA — beranda"
+          aria-label={tx("PasalVA — beranda", "PasalVA — home")}
         >
           <div
             className="h-9 w-9 rounded-xl flex items-center justify-center text-base font-bold shrink-0"
@@ -62,20 +67,20 @@ export default function Sidebar({
           onClick={closeMobile}
           className="ml-auto rounded-lg p-1.5 md:hidden"
           style={{ color: "var(--navy-muted)" }}
-          aria-label="Tutup navigasi"
+          aria-label={tx("Tutup navigasi", "Close navigation")}
         >
           <Icon name="close" size={17} />
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto sidebar-scroll px-2 pb-4" aria-label="Navigasi utama">
+      <nav className="flex-1 overflow-y-auto sidebar-scroll px-2 pb-4" aria-label={tx("Navigasi utama", "Primary navigation")}>
         {!collapsed && (
           <div className="px-2 pb-1.5 pt-1 text-[9px] font-bold uppercase tracking-[0.18em]" style={{ color: "var(--navy-muted)" }}>
-            Workspace
+            {t("navGroups.workspace")}
           </div>
         )}
         <div className="space-y-0.5">
-          {PRIMARY_NAV.map((item) => (
+          {primaryNav.map((item) => (
             <NavButton
               key={item.id}
               item={item}
@@ -94,11 +99,11 @@ export default function Sidebar({
         </div>
         {!collapsed && (
           <div className="px-2 pb-1.5 text-[9px] font-bold uppercase tracking-[0.18em]" style={{ color: "var(--navy-muted)" }}>
-            Operasional
+            {t("navGroups.operations")}
           </div>
         )}
         <div className="space-y-0.5">
-          {SECONDARY_NAV.map((item) => (
+          {secondaryNav.map((item) => (
             <NavButton
               key={item.id}
               item={item}
@@ -135,7 +140,7 @@ export default function Sidebar({
                 }}
               />
               <span className="text-[10px] font-bold uppercase tracking-wide" style={{ color: "var(--navy-ink)" }}>
-                {health?.status === "ready" ? "Pipeline siap" : health?.status === "degraded" ? "Pipeline terdegradasi" : "Memeriksa sistem"}
+                {health?.status === "ready" ? t("status.pipelineReady") : health?.status === "degraded" ? t("status.pipelineDegraded") : t("status.pipelineChecking")}
               </span>
             </div>
             <p className="mt-1.5 text-[10px] leading-relaxed" style={{ color: "var(--navy-muted)" }}>
@@ -155,14 +160,14 @@ export default function Sidebar({
           onClick={() => setCollapsed((value) => !value)}
           className="mt-2 hidden w-full items-center justify-center gap-2 rounded-lg px-2 py-2 text-[11px] font-medium md:flex"
           style={{ color: "var(--navy-muted)" }}
-          title={collapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+          title={collapsed ? t("common.expandSidebar") : t("common.collapseSidebar")}
         >
           <Icon name={collapsed ? "chevronRight" : "chevronLeft"} size={14} />
-          {!collapsed && <span>Ciutkan</span>}
+          {!collapsed && <span>{t("common.collapse")}</span>}
         </button>
         {!collapsed && (
           <div className="pt-2 text-center text-[9px]" style={{ color: "var(--navy-muted)" }}>
-            PasalVA v2.0 · Riset, bukan nasihat hukum
+            {tx("PasalVA v2.0 · Riset, bukan nasihat hukum", "PasalVA v2.0 · Research, not legal advice")}
           </div>
         )}
       </div>
@@ -182,7 +187,7 @@ export default function Sidebar({
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden">
-          <button type="button" aria-label="Tutup navigasi" className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" onClick={closeMobile} />
+          <button type="button" aria-label={tx("Tutup navigasi", "Close navigation")} className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" onClick={closeMobile} />
           <aside
             className="relative flex h-full w-[280px] flex-col shadow-2xl animate-fade-up"
             style={{ background: "var(--navy)" }}

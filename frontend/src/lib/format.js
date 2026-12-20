@@ -1,13 +1,27 @@
-export function formatNumber(value, options = {}) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
-  return new Intl.NumberFormat("id-ID", options).format(Number(value));
+import { DEFAULT_LOCALE, MESSAGES, normalizeLocale } from "./i18n.js";
+
+let activeLocale = DEFAULT_LOCALE;
+
+export function setFormatLocale(locale) {
+  activeLocale = normalizeLocale(locale);
 }
 
-export function formatDate(value, { includeTime = false } = {}) {
+export function getFormatLocale() {
+  return activeLocale;
+}
+
+export function formatNumber(value, options = {}, locale = activeLocale) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
+  const intlLocale = normalizeLocale(locale) === "en" ? "en-US" : "id-ID";
+  return new Intl.NumberFormat(intlLocale, options).format(Number(value));
+}
+
+export function formatDate(value, { includeTime = false, locale = activeLocale } = {}) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat("id-ID", {
+  const intlLocale = normalizeLocale(locale) === "en" ? "en-US" : "id-ID";
+  return new Intl.DateTimeFormat(intlLocale, {
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -15,31 +29,47 @@ export function formatDate(value, { includeTime = false } = {}) {
   }).format(date);
 }
 
-export function relativeTime(value) {
-  if (!value) return "belum pernah";
+export function relativeTime(value, locale = activeLocale) {
+  const resolvedLocale = normalizeLocale(locale);
+  if (!value) return MESSAGES[resolvedLocale].format.never;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   const diff = Date.now() - date.getTime();
   const future = diff < 0;
   const seconds = Math.abs(diff) / 1000;
-  const units = [
-    [60, "detik"],
-    [3600, "menit"],
-    [86400, "jam"],
-    [604800, "hari"],
-    [2629800, "minggu"],
-    [31557600, "bulan"],
-    [Infinity, "tahun"],
-  ];
+  const units =
+    resolvedLocale === "en"
+      ? [
+          [60, "second"],
+          [3600, "minute"],
+          [86400, "hour"],
+          [604800, "day"],
+          [2629800, "week"],
+          [31557600, "month"],
+          [Infinity, "year"],
+        ]
+      : [
+          [60, "detik"],
+          [3600, "menit"],
+          [86400, "jam"],
+          [604800, "hari"],
+          [2629800, "minggu"],
+          [31557600, "bulan"],
+          [Infinity, "tahun"],
+        ];
   let divisor = 1;
   for (const [limit, label] of units) {
     if (seconds < limit) {
-      const value = Math.max(1, Math.floor(seconds / divisor));
-      return future ? `dalam ${value} ${label}` : `${value} ${label} lalu`;
+      const amount = Math.max(1, Math.floor(seconds / divisor));
+      if (resolvedLocale === "en") {
+        const unitLabel = amount === 1 ? label : `${label}s`;
+        return future ? `in ${amount} ${unitLabel}` : `${amount} ${unitLabel} ago`;
+      }
+      return future ? `dalam ${amount} ${label}` : `${amount} ${label} lalu`;
     }
     divisor = limit;
   }
-  return formatDate(value, { includeTime: true });
+  return formatDate(value, { includeTime: true, locale: resolvedLocale });
 }
 
 export function duration(value) {
@@ -119,35 +149,19 @@ export function downloadText(filename, content, type = "text/markdown;charset=ut
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function riskLevelLabel(level) {
-  return {
-    critical: "Kritis",
-    high: "Tinggi",
-    medium: "Sedang",
-    low: "Rendah",
-    informational: "Informasional",
-  }[level] || titleCase(level);
+export function riskLevelLabel(level, locale = activeLocale) {
+  const dict = MESSAGES[normalizeLocale(locale)].format.riskLevels;
+  return dict[level] || titleCase(level);
 }
 
-export function sourceClassLabel(sourceClass) {
-  return {
-    primary_legislation: "Peraturan primer",
-    implementing_regulation: "Peraturan pelaksana",
-    court_decision: "Putusan pengadilan",
-    secondary_commentary: "Komentar sekunder",
-    legal_concept: "Konsep hukum",
-    demonstration: "Data demonstrasi",
-    unknown: "Sumber tidak diketahui",
-  }[sourceClass] || titleCase(sourceClass || "tidak diketahui");
+export function sourceClassLabel(sourceClass, locale = activeLocale) {
+  const dict = MESSAGES[normalizeLocale(locale)].format.sourceClasses;
+  const fallback = normalizeLocale(locale) === "en" ? "unknown" : "tidak diketahui";
+  return dict[sourceClass] || titleCase(sourceClass || fallback);
 }
 
-export function sourceKindLabel(origin) {
-  return {
-    verified: "Sumber terverifikasi",
-    seed: "Data demonstrasi",
-    demonstration: "Data demonstrasi",
-    official: "Sumber resmi",
-    secondary: "Komentar sekunder",
-    precedent: "Yurisprudensi",
-  }[origin] || titleCase(origin || "tidak diketahui");
+export function sourceKindLabel(origin, locale = activeLocale) {
+  const dict = MESSAGES[normalizeLocale(locale)].format.sourceKinds;
+  const fallback = normalizeLocale(locale) === "en" ? "unknown" : "tidak diketahui";
+  return dict[origin] || titleCase(origin || fallback);
 }

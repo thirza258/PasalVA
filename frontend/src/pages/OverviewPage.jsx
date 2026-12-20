@@ -1,23 +1,45 @@
+import { useI18n } from "../i18n/i18nContext";
 import { Badge, Card, EmptyState, ErrorState, PageHeader, SectionHeading, SkeletonCard, StatCard, StatusDot } from "../components/ui/Primitives";
 import Icon from "../components/ui/Icon";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { getPlatformOverview } from "../lib/api";
 import { formatNumber, relativeTime, sourceKindLabel, titleCase, toneForStatus } from "../lib/format";
 
-const QUICK_ACTIONS = [
-  { id: "research", title: "Mulai riset hukum", description: "Ajukan pertanyaan dengan bukti, audit temporal, dan sitasi terverifikasi.", icon: "research" },
-  { id: "documents", title: "Telusuri peraturan", description: "Navigasi hierarki instrumen, bab, pasal, ayat, dan perubahan.", icon: "documents" },
-  { id: "compliance", title: "Analisis kepatuhan", description: "Periksa skenario atau klausul kontrak terhadap hukum Indonesia.", icon: "shield" },
-  { id: "benchmark", title: "Jalankan evaluasi", description: "Ukur retrieval dan kualitas jawaban pada ILR-Bench.", icon: "benchmark" },
-];
-
 export default function OverviewPage({ navigate }) {
+  const { tx } = useI18n();
   const { data, error, isLoading, reload } = useAsyncData(() => getPlatformOverview());
+
+  const quickActions = [
+    {
+      id: "research",
+      title: tx("Mulai riset hukum", "Start legal research"),
+      description: tx("Ajukan pertanyaan dengan bukti, audit temporal, dan sitasi terverifikasi.", "Ask questions with evidence, temporal audit, and verified citations."),
+      icon: "research",
+    },
+    {
+      id: "documents",
+      title: tx("Telusuri peraturan", "Browse regulations"),
+      description: tx("Navigasi hierarki instrumen, bab, pasal, ayat, dan perubahan.", "Navigate instrument, chapter, article, paragraph hierarchy and amendments."),
+      icon: "documents",
+    },
+    {
+      id: "compliance",
+      title: tx("Analisis kepatuhan", "Compliance analysis"),
+      description: tx("Periksa skenario atau klausul kontrak terhadap hukum Indonesia.", "Check scenarios or contract clauses against Indonesian law."),
+      icon: "shield",
+    },
+    {
+      id: "benchmark",
+      title: tx("Jalankan evaluasi", "Run evaluation"),
+      description: tx("Ukur retrieval dan kualitas jawaban pada ILR-Bench.", "Measure retrieval and answer quality on ILR-Bench."),
+      icon: "benchmark",
+    },
+  ];
 
   if (isLoading && !data) {
     return (
       <div>
-        <PageHeader eyebrow="Workspace" title="Ringkasan Platform" description="Memuat statistik aktual dari backend..." />
+        <PageHeader eyebrow="Workspace" title={tx("Ringkasan Platform", "Platform Overview")} description={tx("Memuat statistik aktual dari backend...", "Loading live statistics from backend...")} />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {Array.from({ length: 8 }).map((_, index) => <SkeletonCard key={index} height={92} />)}
         </div>
@@ -32,7 +54,7 @@ export default function OverviewPage({ navigate }) {
   if (error) {
     return (
       <div>
-        <PageHeader eyebrow="Workspace" title="Ringkasan Platform" />
+        <PageHeader eyebrow="Workspace" title={tx("Ringkasan Platform", "Platform Overview")} />
         <ErrorState error={error} onRetry={reload} />
       </div>
     );
@@ -51,53 +73,56 @@ export default function OverviewPage({ navigate }) {
     <div className="animate-fade-up">
       <PageHeader
         eyebrow="Workspace"
-        title="Ringkasan Platform"
-        description="Statistik langsung dari corpus, graf pengetahuan, pipeline retrieval, dan penyimpanan riset."
+        title={tx("Ringkasan Platform", "Platform Overview")}
+        description={tx(
+          "Statistik langsung dari corpus, graf pengetahuan, pipeline retrieval, dan penyimpanan riset.",
+          "Live statistics from the corpus, knowledge graph, retrieval pipeline, and research store.",
+        )}
         actions={
           <>
             <button type="button" className="btn btn-secondary btn-xs" onClick={reload}>
               <Icon name="refresh" size={14} />
-              Segarkan
+              {tx("Segarkan", "Refresh")}
             </button>
             <button type="button" className="btn btn-primary btn-xs" onClick={() => navigate("research")}>
               <Icon name="research" size={14} />
-              Riset baru
+              {tx("Riset baru", "New research")}
             </button>
           </>
         }
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Peraturan terindeks" value={formatNumber(statistics.indexed_regulations)} hint={`${formatNumber(statistics.total_provisions)} ketentuan`} icon="documents" />
-        <StatCard label="Pasal terindeks" value={formatNumber(statistics.indexed_articles)} hint="Termasuk ayat dan sub-bagian" icon="layers" tone="info" />
-        <StatCard label="Sumber data aktif" value={formatNumber(statistics.active_legal_sources)} hint={`${formatNumber(statistics.configured_data_sources)} sumber terkonfigurasi`} icon="database" tone="success" />
-        <StatCard label="Node graf" value={formatNumber(statistics.graph_nodes)} hint={`${formatNumber(statistics.graph_relationships)} relasi`} icon="graph" />
-        <StatCard label="Relasi terverifikasi" value={formatNumber(statistics.graph_verified_edges)} hint="Edge dengan provenans" icon="shield" tone="success" />
-        <StatCard label="Dokumen vektor" value={formatNumber(statistics.vector_documents)} hint="Koleksi ChromaDB" icon="cpu" tone="info" />
-        <StatCard label="Ingesti terakhir" value={statistics.last_successful_ingestion ? relativeTime(statistics.last_successful_ingestion) : "Belum ada"} hint={statistics.last_successful_ingestion ? "Sinkronisasi berhasil" : "Unggah melalui Sumber Data"} icon="clock" />
-        <StatCard label="Kesehatan retrieval" value={titleCase(statistics.retrieval_pipeline_health || "unknown")} hint="Liveness dan readiness terpisah" icon="activity" tone={toneForStatus(statistics.retrieval_pipeline_health)} />
+        <StatCard label={tx("Peraturan terindeks", "Indexed regulations")} value={formatNumber(statistics.indexed_regulations)} hint={`${formatNumber(statistics.total_provisions)} ${tx("ketentuan", "provisions")}`} icon="documents" />
+        <StatCard label={tx("Pasal terindeks", "Indexed articles")} value={formatNumber(statistics.indexed_articles)} hint={tx("Termasuk ayat dan sub-bagian", "Includes paragraphs and sub-items")} icon="layers" tone="info" />
+        <StatCard label={tx("Sumber data aktif", "Active data sources")} value={formatNumber(statistics.active_legal_sources)} hint={`${formatNumber(statistics.configured_data_sources)} ${tx("sumber terkonfigurasi", "configured sources")}`} icon="database" tone="success" />
+        <StatCard label={tx("Node graf", "Graph nodes")} value={formatNumber(statistics.graph_nodes)} hint={`${formatNumber(statistics.graph_relationships)} ${tx("relasi", "relationships")}`} icon="graph" />
+        <StatCard label={tx("Relasi terverifikasi", "Verified relations")} value={formatNumber(statistics.graph_verified_edges)} hint={tx("Edge dengan provenans", "Edges with provenance")} icon="shield" tone="success" />
+        <StatCard label={tx("Dokumen vektor", "Vector documents")} value={formatNumber(statistics.vector_documents)} hint={tx("Koleksi ChromaDB", "ChromaDB collection")} icon="cpu" tone="info" />
+        <StatCard label={tx("Ingesti terakhir", "Last ingestion")} value={statistics.last_successful_ingestion ? relativeTime(statistics.last_successful_ingestion) : tx("Belum ada", "None yet")} hint={statistics.last_successful_ingestion ? tx("Sinkronisasi berhasil", "Sync succeeded") : tx("Unggah melalui Sumber Data", "Upload via Data Sources")} icon="clock" />
+        <StatCard label={tx("Kesehatan retrieval", "Retrieval health")} value={titleCase(statistics.retrieval_pipeline_health || "unknown")} hint={tx("Liveness dan readiness terpisah", "Separated liveness and readiness")} icon="activity" tone={toneForStatus(statistics.retrieval_pipeline_health)} />
       </div>
 
       <div className="mt-5 grid gap-5 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <SectionHeading
-            title="Aktivitas riset terbaru"
-            description="Sesi tersimpan dapat dibuka kembali dengan tanggal penelitian, corpus, dan konfigurasi model yang sama."
+            title={tx("Aktivitas riset terbaru", "Recent research activity")}
+            description={tx("Sesi tersimpan dapat dibuka kembali dengan tanggal penelitian, corpus, dan konfigurasi model yang sama.", "Saved sessions can be reopened with the same research date, corpus, and model configuration.")}
             icon="history"
             action={
               <button type="button" className="btn btn-ghost btn-xs" onClick={() => navigate("history")}>
-                Lihat semua <Icon name="arrowRight" size={13} />
+                {tx("Lihat semua", "View all")} <Icon name="arrowRight" size={13} />
               </button>
             }
           />
           {sessions.length === 0 ? (
             <EmptyState
               icon="research"
-              title="Belum ada sesi riset"
-              description="Jalankan riset pertama. Setiap eksekusi otomatis disimpan ke riwayat dengan execution ID dan versi corpus."
+              title={tx("Belum ada sesi riset", "No research sessions yet")}
+              description={tx("Jalankan riset pertama. Setiap eksekusi otomatis disimpan ke riwayat dengan execution ID dan versi corpus.", "Run your first query. Every run is saved to history with an execution ID and corpus version.")}
               action={
                 <button type="button" className="btn btn-primary btn-xs" onClick={() => navigate("research")}>
-                  Mulai riset
+                  {tx("Mulai riset", "Start research")}
                 </button>
               }
             />
@@ -122,7 +147,7 @@ export default function OverviewPage({ navigate }) {
                       <span>·</span>
                       <span>{session.research_depth || "standard"}</span>
                       <span>·</span>
-                      <span>{session.source_references?.length || 0} sumber</span>
+                      <span>{session.source_references?.length || 0} {tx("sumber", "sources")}</span>
                       {session.guardrails?.abstained && <Badge tone="warning">abstain</Badge>}
                     </div>
                   </div>
@@ -134,7 +159,7 @@ export default function OverviewPage({ navigate }) {
         </Card>
 
         <Card>
-          <SectionHeading title="Kesehatan sistem" description="Status dependency aktual, bukan nilai statis." icon="activity" />
+          <SectionHeading title={tx("Kesehatan sistem", "System health")} description={tx("Status dependency aktual, bukan nilai statis.", "Live dependency status, not static values.")} icon="activity" />
           <div className="space-y-2.5">
             {components.map(([name, component]) => (
               <div key={name} className="flex items-start justify-between gap-3 rounded-lg px-2.5 py-2" style={{ background: "var(--surface-muted)" }}>
@@ -157,7 +182,10 @@ export default function OverviewPage({ navigate }) {
               Readiness
             </div>
             <p className="mt-1 text-[10px] leading-relaxed" style={{ color: "var(--muted)" }}>
-              Probe liveness tidak membangun pipeline berat. Status siap berarti dependency kritis dapat dijangkau.
+              {tx(
+                "Probe liveness tidak membangun pipeline berat. Status siap berarti dependency kritis dapat dijangkau.",
+                "Liveness probes do not initialize heavy pipelines. Ready status means critical dependencies are reachable.",
+              )}
             </p>
           </div>
         </Card>
@@ -166,12 +194,12 @@ export default function OverviewPage({ navigate }) {
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
         <Card>
           <SectionHeading
-            title="Peraturan terbaru dalam korpus"
-            description="Urutan berasal dari store hierarkis; tanda sumber membedakan data demonstrasi dan hasil ingesti."
+            title={tx("Peraturan terbaru dalam korpus", "Latest regulations in corpus")}
+            description={tx("Urutan berasal dari store hierarkis; tanda sumber membedakan data demonstrasi dan hasil ingesti.", "Order comes from the hierarchical store; badges distinguish demonstration data from ingested sources.")}
             icon="documents"
           />
           {regulations.length === 0 ? (
-            <EmptyState icon="documents" title="Korpus kosong" description="Impor dokumen melalui sumber data resmi." />
+            <EmptyState icon="documents" title={tx("Korpus kosong", "Empty corpus")} description={tx("Impor dokumen melalui sumber data resmi.", "Import documents via official data sources.")} />
           ) : (
             <div className="space-y-1.5">
               {regulations.map((item) => (
@@ -198,9 +226,9 @@ export default function OverviewPage({ navigate }) {
         </Card>
 
         <Card>
-          <SectionHeading title="Aksi cepat" description="Area kerja utama untuk riset, dokumen, kepatuhan, dan evaluasi." icon="sparkles" />
+          <SectionHeading title={tx("Aksi cepat", "Quick actions")} description={tx("Area kerja utama untuk riset, dokumen, kepatuhan, dan evaluasi.", "Primary workspaces for research, documents, compliance, and evaluation.")} icon="sparkles" />
           <div className="grid gap-2 sm:grid-cols-2">
-            {QUICK_ACTIONS.map((action) => (
+            {quickActions.map((action) => (
               <button
                 key={action.id}
                 type="button"
@@ -218,10 +246,10 @@ export default function OverviewPage({ navigate }) {
           </div>
           {benchmarks.length > 0 && (
             <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--border)" }}>
-              <div className="label mb-2">Benchmark terakhir</div>
+              <div className="label mb-2">{tx("Benchmark terakhir", "Latest benchmarks")}</div>
               {benchmarks.slice(0, 2).map((run) => (
                 <button key={run.run_id} type="button" className="flex w-full items-center justify-between gap-2 py-1.5 text-left" onClick={() => navigate("benchmark")}>
-                  <span className="truncate text-[11px]" style={{ color: "var(--ink-soft)" }}>{run.run_id} · {run.total_samples} sampel</span>
+                  <span className="truncate text-[11px]" style={{ color: "var(--ink-soft)" }}>{run.run_id} · {run.total_samples} {tx("sampel", "samples")}</span>
                   <span className="text-[10px]" style={{ color: "var(--muted)" }}>Recall {run.metrics?.recall_at_k ?? "—"}</span>
                 </button>
               ))}
@@ -238,21 +266,21 @@ export default function OverviewPage({ navigate }) {
           <Icon name="alert" size={17} style={{ color: "var(--warning)" }} className="mt-0.5 shrink-0" />
           <div>
             <div className="text-xs font-semibold" style={{ color: "var(--warning)" }}>
-              Provenans data harus dibaca sebelum mengutip
+              {tx("Provenans data harus dibaca sebelum mengutip", "Review data provenance before citing")}
             </div>
             <p className="mt-0.5 text-[10px] leading-relaxed" style={{ color: "var(--ink-soft)" }}>
-              {provenance.note} Data demonstrasi: {formatNumber(provenance.seed_provisions)} ketentuan; terverifikasi: {formatNumber(provenance.verified_provisions)}.
+              {provenance.note} {tx("Data demonstrasi:", "Demonstration data:")} {formatNumber(provenance.seed_provisions)} {tx("ketentuan; terverifikasi:", "provisions; verified:")} {formatNumber(provenance.verified_provisions)}.
             </p>
           </div>
         </div>
         <button type="button" className="btn btn-secondary btn-xs shrink-0" onClick={() => navigate("sources")}>
-          Lihat sumber
+          {tx("Lihat sumber", "View sources")}
         </button>
       </div>
 
       {data?.generated_at && (
         <p className="mt-4 text-center text-[10px]" style={{ color: "var(--muted)" }}>
-          Diperbarui {relativeTime(data.generated_at)} · Pipeline {health.status || "unknown"}
+          {tx("Diperbarui", "Updated")} {relativeTime(data.generated_at)} · Pipeline {health.status || "unknown"}
         </p>
       )}
     </div>
